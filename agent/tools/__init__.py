@@ -1,5 +1,6 @@
 """Tools available to the agent."""
 from ..config import Config
+from .appointments import appointment_tool
 from .base import Tool, ToolRegistry, ToolResult
 from .calendar import calendar_tool
 from .transit import transit_tool
@@ -11,6 +12,7 @@ def build_registry(config: Config) -> ToolRegistry:
         calendar_tool(config.data_base_url),
         weather_tool(config.data_base_url),
         transit_tool(config.data_base_url),
+        appointment_tool(),
     ])
 
 

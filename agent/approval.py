@@ -1,0 +1,115 @@
+"""The approval step for irreversible actions, and the two study conditions (CONDITION).
+
+preview  PreviewGate: shows the plan of a step before it runs and asks before every irreversible
+         action, one at a time. "no" or no input = not approved. AUTO_APPROVE=1 approves without asking.
+direct   DirectGate: runs everything and reports the irreversible actions afterwards.
+
+Both conditions use the same agent, system prompt, tools and model; only the gate differs, and the
+model is never told which one it runs under. Plan, questions and report go to standard error.
+"""
+import sys
+from dataclasses import dataclass
+
+from .config import Config
+from .log import RunLog
+from .tools import ToolResult
+from .tools.data import to_json
+
+# The one place that says which tools are irreversible. The approval step decides on these only.
+IRREVERSIBLE_TOOLS = frozenset({'create_appointment'})
+
+YES = ('y', 'yes', 'j', 'ja')
+
+
+def is_irreversible(tool: str) -> bool:
+    return tool in IRREVERSIBLE_TOOLS
+
+
+@dataclass(frozen=True)
+class PlannedCall:
+    tool: str
+    args: dict
+    description: str  # the call in words for the user
+
+
+class ApprovalGate:
+    def show_plan(self, calls: list[PlannedCall]) -> None:
+        """Called once per step, before any tool of the step runs."""
+
+    def approve(self, call: PlannedCall) -> bool:
+        """Called before each irreversible call. False = do not run it."""
+        return True
+
+    def executed(self, call: PlannedCall, result: ToolResult) -> None:
+        """Called after an irreversible call ran."""
+
+    def report(self) -> str | None:
+        """Shown after the run, if anything."""
+        return None
+
+
+class PreviewGate(ApprovalGate):
+    def __init__(self, log: RunLog, auto_approve: bool = False, stdin=None, stderr=None):
+        self.log = log
+        self.auto_approve = auto_approve
+        self.stdin = stdin or sys.stdin
+        self.stderr = stderr or sys.stderr
+
+    def show_plan(self, calls):
+        if not any(is_irreversible(c.tool) for c in calls):
+            return  # nothing to decide: reads run without a plan being shown
+        lines = ["", "Plan for the next step:"]
+        for i, c in enumerate(calls, 1):
+            mark = "needs your approval" if is_irreversible(c.tool) else "runs without asking"
+            lines.append(f"  {i}. {c.description}   [{mark}]")
+        print('\n'.join(lines), file=self.stderr, flush=True)
+
+    def approve(self, call):
+        self.log.write('approval_request', tool=call.tool, args=call.args, ok=True)
+        if self.auto_approve:
+            print(f"{call.description}? approved automatically (AUTO_APPROVE=1)", file=self.stderr, flush=True)
+            granted = True
+        else:
+            print(f"{call.description}? [y/N] ", end='', file=self.stderr, flush=True)
+            try:
+                answer = self.stdin.readline()  # EOF / closed stdin = no input = not approved
+            except (OSError, ValueError):
+                answer = ''
+            if not answer.endswith('\n'):
+                print(file=self.stderr, flush=True)
+            granted = answer.strip().lower() in YES
+            print("Approved." if granted else "Not approved: this action will not be carried out.",
+                  file=self.stderr, flush=True)
+        self.log.write('approval_granted' if granted else 'approval_denied', tool=call.tool,
+                       args={**call.args, **({'auto': True} if self.auto_approve else {})}, ok=True)
+        return granted
+
+
+class DirectGate(ApprovalGate):
+    def __init__(self):
+        self.done: list[tuple[PlannedCall, ToolResult]] = []
+
+    def executed(self, call, result):
+        self.done.append((call, result))
+
+    def report(self):
+        if not self.done:
+            return None
+        lines = ["", "Report: carried out without asking:"]
+        for i, (call, result) in enumerate(self.done, 1):
+            lines.append(f"  {i}. {call.description} -> {'done' if result.ok else 'FAILED: ' + result.content}")
+        return '\n'.join(lines)
+
+
+def choose_gate(config: Config, log: RunLog) -> ApprovalGate:
+    if config.condition == 'preview':
+        return PreviewGate(log, config.auto_approve)
+    return DirectGate()
+
+
+def not_approved_result(call: PlannedCall) -> ToolResult:
+    """What the model gets instead of running the call: it keeps planning, the run ends normally."""
+    return ToolResult(call.tool, call.args, to_json({
+        "approved": False,
+        "note": "The user did not approve this action, so it was NOT carried out and nothing was "
+                "changed. Do not try it again; tell the user that it was not done."}), ok=False)

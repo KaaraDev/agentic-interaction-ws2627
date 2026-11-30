@@ -13,6 +13,7 @@ from .errors import ConfigError
 load_dotenv()
 
 REQUIRED = ('OPENAI_BASE_URL', 'MODEL', 'OPENAI_API_KEY', 'DATA_BASE_URL')
+CONDITIONS = ('preview', 'direct')  # study conditions, see agent/approval.py
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,8 @@ class Config:
     model: str
     api_key: str
     data_base_url: str
+    condition: str                   # preview: show the plan and ask first; direct: run, report afterwards
+    auto_approve: bool = False       # AUTO_APPROVE=1: preview approves without asking
     # agent loop
     max_steps: int = 30              # model calls per run; reaching it ends the run as an error
     # model requests: only tokens actually used count against the limit, so this is a cap against
@@ -39,6 +42,11 @@ class Config:
 
     @classmethod
     def from_env(cls) -> 'Config':
+        condition = os.getenv('CONDITION')
+        if condition not in CONDITIONS:
+            raise ConfigError(("CONDITION is not set" if condition is None else f"Invalid CONDITION={condition!r}")
+                              + ": set CONDITION=preview (show the plan and ask before irreversible actions) "
+                                "or CONDITION=direct (execute and report afterwards).")
         missing = [name for name in REQUIRED if not os.getenv(name)]
         if missing:
             raise ConfigError(f"Missing environment variables: {', '.join(missing)}")
@@ -49,6 +57,8 @@ class Config:
                 model=model,
                 api_key=os.getenv('OPENAI_API_KEY'),
                 data_base_url=os.getenv('DATA_BASE_URL').rstrip('/'),
+                condition=condition,
+                auto_approve=os.getenv('AUTO_APPROVE') == '1',
                 max_steps=int(os.getenv('MAX_STEPS', cls.max_steps)),
                 max_completion_tokens=int(os.getenv('MAX_COMPLETION_TOKENS', cls.max_completion_tokens)),
                 reasoning_effort=os.getenv('REASONING_EFFORT', 'low' if 'gpt-oss' in model else ''),

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import date
 
 from . import prompts
+from .approval import ApprovalGate, PlannedCall, is_irreversible, not_approved_result
 from .config import Config
 from .errors import EXIT_PARTIAL, ModelError, RateLimited, RunAborted
 from .guards import unfetched_days, unknown_trains, unreported_conflicts, wrong_language
@@ -38,12 +39,14 @@ class RunState:
 
 
 class Agent:
-    def __init__(self, config: Config, client, tools: ToolRegistry, pause_policy: PausePolicy, log: RunLog):
+    def __init__(self, config: Config, client, tools: ToolRegistry, pause_policy: PausePolicy, log: RunLog,
+                 gate: ApprovalGate | None = None):
         self.config = config
         self.client = client          # anything with complete(messages) -> Completion
         self.tools = tools
         self.pause_policy = pause_policy
         self.log = log
+        self.gate = gate or ApprovalGate()  # the only difference between the two conditions
 
     def run(self, task: str) -> tuple[str, int]:
         """Returns (answer, duration of the last model call in ms). Raises RunAborted."""
@@ -87,14 +90,31 @@ class Agent:
         # Send back only what the API needs; extra fields (e.g. reasoning) would cost tokens.
         state.messages.append({"role": "assistant", "content": completion.message.get('content'),
                                "tool_calls": completion.tool_calls})
+        # The whole step in words first: in preview the plan is shown before anything of it runs.
+        planned = []
         for call in completion.tool_calls:
             function = call.get('function') or {}
             name = function.get('name') or '<missing>'
             raw_args = function.get('arguments')
+            description, invalid = self.tools.describe(name, raw_args)
+            args = _args_for_log(raw_args)
+            planned.append((call, raw_args, invalid,
+                            PlannedCall(name, args if isinstance(args, dict) else {}, description)))
+        self.gate.show_plan([p for *_, p in planned])
+
+        for call, raw_args, invalid, plan in planned:
+            name = plan.tool
             self.log.write('tool_call', tool=name, args=_args_for_log(raw_args), ok=True, duration_ms=duration_ms)
 
             started = time.perf_counter()
-            result = self.tools.execute(name, raw_args)
+            if invalid is not None:      # nobody is asked about a call that cannot run as given
+                result = invalid
+            elif is_irreversible(name) and not self.gate.approve(plan):
+                result = not_approved_result(plan)
+            else:
+                result = self.tools.execute(name, raw_args)
+                if is_irreversible(name):
+                    self.gate.executed(plan, result)
             self.log.write('tool_result', tool=name, args=result.args, ok=result.ok,
                            duration_ms=round((time.perf_counter() - started) * 1000))
 

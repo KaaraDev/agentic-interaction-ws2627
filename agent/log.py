@@ -1,7 +1,8 @@
 """Run log: one JSONL file per run in logs/, one line per event.
 
-Events (interface specification): user_task, tool_call, tool_result, final, error.
-Fields: ts, run_id, event, tool, args, ok, model, duration_ms.
+Events (interface specification): user_task, tool_call, tool_result, final, error; in the preview
+condition also approval_request followed by approval_granted or approval_denied.
+Fields: ts, run_id, event, tool, args, ok, model, duration_ms, and condition on every line.
 """
 import json
 import uuid
@@ -12,8 +13,9 @@ LOG_DIR = Path(__file__).resolve().parent.parent / 'logs'
 
 
 class RunLog:
-    def __init__(self, model: str | None, log_dir: Path = LOG_DIR):
+    def __init__(self, model: str | None, condition: str | None = None, log_dir: Path = LOG_DIR):
         self.model = model
+        self.condition = condition  # as set in the environment, even if invalid (then the run stops)
         self.run_id = uuid.uuid4().hex[:8]
         log_dir.mkdir(exist_ok=True)
         stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -36,6 +38,7 @@ class RunLog:
             'run_id': self.run_id,
             'event': event,
             'model': self.model,
+            'condition': self.condition,
             **fields,
         }
         with open(self.path, 'a', encoding='utf-8') as f:

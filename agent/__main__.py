@@ -12,6 +12,7 @@ if not __package__:  # started as a file (python agent/__main__.py), e.g. by an 
     sys.path[0] = str(Path(__file__).resolve().parent.parent)
 
 from agent.agent import Agent  # noqa: E402
+from agent.approval import ApprovalGate, choose_gate  # noqa: E402
 from agent.config import Config  # noqa: E402  (importing it reads .env)
 from agent.errors import EXIT_ERROR, EXIT_OK, RunAborted  # noqa: E402
 from agent.llm import ChatClient, RetryingClient  # noqa: E402
@@ -22,10 +23,17 @@ from agent.tools import build_registry  # noqa: E402
 USAGE = 'Usage: python -m agent "<your question>"'
 
 
-def build_agent(config: Config, log: RunLog) -> Agent:
+def build_agent(config: Config, log: RunLog, gate: ApprovalGate) -> Agent:
+    # Same tools, model and system prompt in both conditions; only the approval gate differs.
     tools = build_registry(config)
     client = RetryingClient(ChatClient(config, tools.schemas()), log, config.max_auto_wait_s)
-    return Agent(config, client, tools, choose_policy(config), log)
+    return Agent(config, client, tools, choose_policy(config), log, gate)
+
+
+def report_actions(gate: ApprovalGate | None) -> None:
+    """direct: what was carried out without asking, after the run (stderr)."""
+    if gate and (report := gate.report()):
+        print(report, file=sys.stderr, flush=True)
 
 
 def main(argv: list[str]) -> int:
@@ -36,22 +44,28 @@ def main(argv: list[str]) -> int:
             stream.reconfigure(encoding='utf-8', errors='replace')
 
     task = ' '.join(argv)
-    log = RunLog(model=os.getenv('MODEL'))  # created first: even a misconfigured run leaves a log
+    # Created first: even a misconfigured run (e.g. without CONDITION) leaves a log.
+    log = RunLog(model=os.getenv('MODEL'), condition=os.getenv('CONDITION'))
     log.write('user_task', args={'task': task}, ok=True)
+    gate = None
     try:
         if not task.strip():
             raise RunAborted(USAGE)
-        config = Config.from_env()
-        answer, duration_ms = build_agent(config, log).run(task)
+        config = Config.from_env()  # stops here without a valid CONDITION
+        gate = choose_gate(config, log)
+        answer, duration_ms = build_agent(config, log, gate).run(task)
         print(answer, flush=True)
+        report_actions(gate)
         # Written only after the answer is out, so a run ends with exactly one 'final' or 'error'.
         log.write('final', ok=True, duration_ms=duration_ms, **({'args': {'notes': log.notes}} if log.notes else {}))
         return EXIT_OK
     except RunAborted as e:
+        report_actions(gate)
         log.write('error', ok=False, args={'message': str(e), 'exit_code': e.exit_code, 'notes': log.notes})
         print(f"Error: {e}", file=sys.stderr)
         return e.exit_code
     except BaseException as e:  # including Ctrl+C: the log must always record how the run ended
+        report_actions(gate)
         log.write('error', ok=False, args={'message': f"{type(e).__name__}: {e}", 'notes': log.notes})
         print(f"Error: {type(e).__name__}: {e}", file=sys.stderr)
         return EXIT_ERROR
