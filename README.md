@@ -126,10 +126,30 @@ agent/
     __init__.py   build_registry(): the tools the agent gets (a new tool is added here)
   approval.py     IRREVERSIBLE_TOOLS and the approval step: PreviewGate (asks) / DirectGate (reports)
   policies.py     what to do at the token limit: ask the user (AskUser) or wait (WaitAlone)
-  guards.py       checks on an answer before it is accepted (no unfetched days, no unknown trains)
+  guards.py       checks on an answer before it is accepted (no unfetched days, no unknown trains,
+                  no hidden calendar conflicts, answer in the language of the question)
   prompts.py      all texts sent to the model
   log.py          JSONL run log (RunLog)
   errors.py       exceptions and exit codes
+```
+
+One run, as the modules hand it on:
+
+```
+__main__.main(task)
+  RunLog()                     created first, so even a failed start leaves a log
+  Config.from_env()            stops here without a valid CONDITION (exit 1)
+  choose_gate()                PreviewGate (preview) or DirectGate (direct)
+  Agent.run(task)              loop, at most MAX_STEPS model calls:
+    RetryingClient.complete()    model call (short rate-limit waits and retries inside)
+    tool calls?  -> Agent._run_tools():
+                      ToolRegistry.describe()  each call in words; invalid calls get their error back
+                      gate.show_plan()         preview: plan of a step with an irreversible call
+                      gate.approve()           preview: [y/N] per irreversible call
+                      ToolRegistry.execute()   run it; every problem becomes an error result
+    text answer? -> Agent._accept_answer():    guards; an answer that fails one goes back to the model
+  print answer, gate.report()  direct: list of irreversible actions carried out
+  log 'final' or 'error'       exactly one per run
 ```
 
 ## Agent loop
@@ -201,3 +221,15 @@ environment). In `preview`, each irreversible action adds `approval_request` fol
 (success, written after the answer was printed) or `error` event, so the log shows how the run
 ended. Rate-limit waits, retries, nudges and the tokens used by the run are listed in
 `args.notes` of that last event.
+
+## Exercises
+
+Where each exercise lives in this repository, and a task to check it with (set `CONDITION` first).
+
+| Exercise | What it added | Where | Check with |
+|---|---|---|---|
+| UE01 First tool call | calendar tool, config from `.env`, JSONL run log | `tools/calendar.py`, `config.py`, `log.py` | `python -m agent "Was steht am 29.10.2026 im Kalender?"` |
+| UE02 Delegation boundary | role play, which actions may run alone and which need approval | [DELEGATION.md](DELEGATION.md) | — |
+| UE03 Agent loop | many steps per run, step limit as error, robust to failing steps | `agent.py`, `llm.py`, `policies.py`, `guards.py` | `python -m agent "What is on 29 Oct 2026 and on 30 Oct 2026?"` |
+| UE04 Two more tools | weather, train connections, calendar check, no invented values | `tools/weather.py`, `tools/transit.py`, `tools/schedule.py`, [TOOLS.md](TOOLS.md) | `python -m agent "How do I get to Munich on 29 Oct 2026, and do I need an umbrella?"` |
+| UE05 Preview and direct | `create_appointment`, `IRREVERSIBLE_TOOLS`, the two conditions | `tools/appointments.py`, `approval.py` | `python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."` |
