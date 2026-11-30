@@ -6,7 +6,9 @@ NAME = 'get_calendar_day'
 
 
 def calendar_tool(data_base_url: str) -> Tool:
+    """The get_calendar_day tool, reading the mock data under `data_base_url`."""
     def get_calendar_day(day: str) -> str:
+        """The day's appointments as compact JSON; an explicit empty result if there is no data (404)."""
         day = iso_day(day)
         data = fetch_json(data_base_url, f"calendar/{day}.json")
         if data is None:

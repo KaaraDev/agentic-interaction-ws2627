@@ -22,17 +22,25 @@ YES = ('y', 'yes', 'j', 'ja')
 
 
 def is_irreversible(tool: str) -> bool:
+    """True for a tool whose effect the agent cannot undo; only these go through the approval step."""
     return tool in IRREVERSIBLE_TOOLS
 
 
 @dataclass(frozen=True)
 class PlannedCall:
+    """One tool call of a step as it is shown to the user before it runs."""
     tool: str
     args: dict
     description: str  # the call in words for the user
 
 
 class ApprovalGate:
+    """The approval step. Agent._run_tools calls these hooks at fixed points of every step.
+
+    This base class approves everything and reports nothing; PreviewGate and DirectGate override
+    the hooks they need.
+    """
+
     def show_plan(self, calls: list[PlannedCall]) -> None:
         """Called once per step, before any tool of the step runs."""
 
@@ -49,6 +57,12 @@ class ApprovalGate:
 
 
 class PreviewGate(ApprovalGate):
+    """CONDITION=preview: show the plan of a step, then ask before each irreversible call.
+
+    Only y/yes/j/ja approves; anything else, an empty line or a closed stdin does not.
+    `auto_approve` (AUTO_APPROVE=1) approves without asking but still logs the request.
+    """
+
     def __init__(self, log: RunLog, auto_approve: bool = False, stdin=None, stderr=None):
         self.log = log
         self.auto_approve = auto_approve
@@ -86,6 +100,8 @@ class PreviewGate(ApprovalGate):
 
 
 class DirectGate(ApprovalGate):
+    """CONDITION=direct: run everything without asking; report the irreversible calls afterwards."""
+
     def __init__(self):
         self.done: list[tuple[PlannedCall, ToolResult]] = []
 
@@ -102,6 +118,7 @@ class DirectGate(ApprovalGate):
 
 
 def choose_gate(config: Config, log: RunLog) -> ApprovalGate:
+    """The gate of the configured condition (Config.from_env has already rejected any other value)."""
     if config.condition == 'preview':
         return PreviewGate(log, config.auto_approve)
     return DirectGate()

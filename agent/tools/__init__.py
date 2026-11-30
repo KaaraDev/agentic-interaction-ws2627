@@ -8,6 +8,8 @@ from .weather import weather_tool
 
 
 def build_registry(config: Config) -> ToolRegistry:
+    """The tools the agent gets. A new tool is added here (and described in TOOLS.md); whether it
+    needs approval is decided in one place, approval.IRREVERSIBLE_TOOLS."""
     return ToolRegistry([
         calendar_tool(config.data_base_url),
         weather_tool(config.data_base_url),

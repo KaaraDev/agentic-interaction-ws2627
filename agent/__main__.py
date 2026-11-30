@@ -24,19 +24,28 @@ USAGE = 'Usage: python -m agent "<your question>"'
 
 
 def build_agent(config: Config, log: RunLog, gate: ApprovalGate) -> Agent:
-    # Same tools, model and system prompt in both conditions; only the approval gate differs.
+    """Wire the parts together: tool registry -> model client (with retries) -> agent.
+
+    Same tools, model and system prompt in both conditions; only the approval gate differs.
+    """
     tools = build_registry(config)
     client = RetryingClient(ChatClient(config, tools.schemas()), log, config.max_auto_wait_s)
     return Agent(config, client, tools, choose_policy(config), log, gate)
 
 
 def report_actions(gate: ApprovalGate | None) -> None:
-    """direct: what was carried out without asking, after the run (stderr)."""
+    """Print the gate's report to stderr, if it has one. Only DirectGate has one: the irreversible
+    actions it carried out without asking. Called on every way out, also after an error."""
     if gate and (report := gate.report()):
         print(report, file=sys.stderr, flush=True)
 
 
 def main(argv: list[str]) -> int:
+    """Run the agent on the words of `argv` as one task and return the exit code.
+
+    Every way out of this function writes exactly one closing log event: 'final' after the answer
+    was printed, or 'error' with the message, the exit code and the notes collected during the run.
+    """
     # Redirected output on Windows defaults to cp1252, which cannot print every character a model
     # produces (e.g. U+202F). Printing the answer must never crash a finished run.
     for stream in (sys.stdout, sys.stderr):

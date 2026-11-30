@@ -17,20 +17,26 @@ from .log import RunLog
 
 @dataclass(frozen=True)
 class Completion:
+    """One model reply: the assistant message, why generation stopped ('stop', 'tool_calls',
+    'length', ...) and the token usage the endpoint reported."""
     message: dict
     finish_reason: str | None
     usage: dict | None = None  # token counts reported by the endpoint (prompt / completion)
 
     @property
     def tool_calls(self) -> list:
+        """The tool calls the model asked for; empty if it answered with text."""
         return self.message.get('tool_calls') or []
 
     @property
     def content(self) -> str:
+        """The text of the reply, stripped; '' if there is none."""
         return (self.message.get('content') or '').strip()
 
 
 class ChatClient:
+    """Sends one chat-completion request with the tool schemas and returns the reply as a Completion."""
+
     def __init__(self, config: Config, tool_schemas: list[dict]):
         self.config = config
         self.tool_schemas = tool_schemas
@@ -41,6 +47,8 @@ class ChatClient:
             self._optional["reasoning_effort"] = config.reasoning_effort
 
     def complete(self, messages: list[dict]) -> Completion:
+        """One model call. Sent again only after an optional parameter was rejected and dropped.
+        Raises RateLimited (HTTP 429) or ModelError (anything else that went wrong)."""
         while True:
             try:
                 return self._request(messages)
@@ -58,6 +66,7 @@ class ChatClient:
         return False
 
     def _request(self, messages: list[dict]) -> Completion:
+        """Build the payload, POST it, and turn every failure into RateLimited or ModelError."""
         payload = {
             "model": self.config.model,
             "messages": messages,
@@ -96,6 +105,7 @@ class _RejectedParameter(Exception):
 
 
 def _translate_http_error(code: int, headers, text: str) -> Exception:
+    """The exception the agent handles for an HTTP error status of the model endpoint."""
     if code == 429:
         return RateLimited(retry_wait_seconds(headers, text), _error_message(text))
     if code == 413:  # a single request above the limit: waiting does not help
@@ -166,6 +176,8 @@ class RetryingClient:
         self.sleep = sleep
 
     def complete(self, messages: list[dict]) -> Completion:
+        """Like ChatClient.complete, with short rate-limit waits sat out and transient errors
+        retried (back-off 2, 4, 6 s); each wait and retry is noted in the run log."""
         auto_waits = retries = 0
         while True:
             try:

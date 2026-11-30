@@ -11,14 +11,21 @@ from .config import Config
 
 
 class PausePolicy:
+    """Decides at a long rate-limit pause whether the run waits and goes on, or stops."""
+
     def should_continue(self, wait_s: float, pauses: int, results) -> bool:
+        """True: wait `wait_s` seconds and go on. `pauses` counts this run's pauses including this one;
+        `results` are the tool results so far (shown to the user by AskUser)."""
         raise NotImplementedError
 
     def stop_message(self, wait_s: float) -> str:
+        """Why the run stopped; becomes the error message (exit code 2)."""
         raise NotImplementedError
 
 
 class AskUser(PausePolicy):
+    """Shows the results so far and asks [y/N]; anything but yes (also no input) stops the run."""
+
     def should_continue(self, wait_s, pauses, results):
         wait = f"{wait_s:.0f} s" if wait_s < 120 else f"{wait_s / 60:.1f} min"
         print("\nThe model's token limit (rate limit) is reached. Request only partly processed.\n"
@@ -53,6 +60,7 @@ class WaitAlone(PausePolicy):
 
 
 def choose_policy(config: Config) -> PausePolicy:
+    """ASK_ON_RATE_LIMIT: 'always' asks, 'auto' asks only in a terminal, anything else waits."""
     mode = config.ask_on_rate_limit
     if mode == 'always':
         return AskUser()
@@ -64,6 +72,7 @@ def choose_policy(config: Config) -> PausePolicy:
 
 
 def partial_report(results) -> str:
+    """The tool results gathered so far, one line each, cut to 200 characters."""
     if not results:
         return "  (nothing collected yet)"
     lines = []
@@ -75,6 +84,7 @@ def partial_report(results) -> str:
 
 
 def countdown(wait_s: float) -> None:
+    """Wait `wait_s` seconds (plus one for safety) with a countdown on stderr."""
     end = time.monotonic() + wait_s + 1
     while (left := end - time.monotonic()) > 0:
         print(f"\rWaiting for the limit to reset: {left:4.0f} s ", end='', file=sys.stderr, flush=True)

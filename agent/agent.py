@@ -26,19 +26,26 @@ MAX_LANGUAGE_ROUNDS = 1  # corrections for an answer in the wrong language
 
 @dataclass
 class RunState:
-    task: str
-    messages: list[dict]
-    results: list[ToolResult] = field(default_factory=list)
-    steps: int = 0
-    nudges: int = 0
-    guard_rounds: int = 0
-    language_rounds: int = 0
-    pauses: int = 0
-    prompt_tokens: int = 0
+    """Everything one run accumulates. Created fresh in Agent.run, so the Agent holds no run data."""
+    task: str                    # the user's question as given on the command line
+    messages: list[dict]         # the conversation sent to the model (system, user, assistant, tool)
+    results: list[ToolResult] = field(default_factory=list)  # every tool result so far, in order
+    steps: int = 0               # model calls that count against config.max_steps
+    nudges: int = 0              # corrections for garbled, empty or cut-off output (<= MAX_NUDGES)
+    guard_rounds: int = 0        # answers sent back by a content guard (<= MAX_GUARD_ROUNDS)
+    language_rounds: int = 0     # answers sent back for their language (<= MAX_LANGUAGE_ROUNDS)
+    pauses: int = 0              # rate-limit pauses too long for RetryingClient to sit out
+    prompt_tokens: int = 0       # running token totals for the run log
     completion_tokens: int = 0
 
 
 class Agent:
+    """Runs one task: model call -> tool calls -> model call ... until an answer is accepted.
+
+    The agent loop decides nothing about the content: it executes what the model asks for, lets the
+    approval gate stop irreversible calls, and checks the final answer with the guards.
+    """
+
     def __init__(self, config: Config, client, tools: ToolRegistry, pause_policy: PausePolicy, log: RunLog,
                  gate: ApprovalGate | None = None):
         self.config = config
@@ -59,18 +66,19 @@ class Agent:
             try:
                 completion = self.client.complete(self._request_messages(state))
             except RateLimited as e:
-                self._pause(state, e)
+                self._pause(state, e)  # waited: the same request is sent again, not counted as a step
                 continue
             except ModelError as e:
-                self._recover_from_model_error(state, e)
+                self._recover_from_model_error(state, e)  # model told to try again, or RunAborted
                 continue
             state.steps += 1
             duration_ms = round((time.perf_counter() - started) * 1000)
             self._count_tokens(state, completion)
 
-            if completion.tool_calls:
+            if completion.tool_calls:  # the model wants data or an action: run it, then ask again
                 self._run_tools(state, completion, duration_ms)
                 continue
+            # No tool call: a candidate final answer, unless a check sends it back to the model.
             answer = self._accept_answer(state, completion)
             if answer is not None:
                 return answer, duration_ms
@@ -87,6 +95,13 @@ class Agent:
         return state.messages + [{"role": "system", "content": prompts.language_reminder(state.task)}]
 
     def _run_tools(self, state: RunState, completion: Completion, duration_ms: int) -> None:
+        """Execute the tool calls of one model reply and add their results to the conversation.
+
+        Order: describe every call -> show the plan (preview only) -> per call: log 'tool_call',
+        ask for approval if it is irreversible, run it (or not), log 'tool_result'. Every call gets
+        a 'tool' message back, also an invalid or denied one: the API expects an answer to each
+        tool_call id, and the model learns why nothing happened.
+        """
         # Send back only what the API needs; extra fields (e.g. reasoning) would cost tokens.
         state.messages.append({"role": "assistant", "content": completion.message.get('content'),
                                "tool_calls": completion.tool_calls})
@@ -181,6 +196,8 @@ class Agent:
     # ------------------------------------------------------------------ problems
 
     def _pause(self, state: RunState, e: RateLimited) -> None:
+        """A rate-limit wait too long to sit out silently. The pause policy decides: wait (with a
+        countdown on stderr) and go on, or end the run with the partial results (exit code 2)."""
         state.pauses += 1
         if not self.pause_policy.should_continue(e.wait_s, state.pauses, state.results):
             raise RunAborted(f"{self.pause_policy.stop_message(e.wait_s)}\n"
@@ -202,6 +219,7 @@ class Agent:
 
 
 def _args_for_log(raw_args):
+    """The tool arguments parsed from JSON for the log and the plan; the raw text if it is not JSON."""
     try:
         return json.loads(raw_args or '{}')
     except json.JSONDecodeError:

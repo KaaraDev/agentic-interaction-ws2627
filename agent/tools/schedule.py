@@ -31,11 +31,13 @@ def place_of(location) -> str:
 
 
 def _minutes(hhmm) -> int | None:
+    """'09:30' -> 570 (minutes after midnight); None if the value is no HH:MM time."""
     match = re.fullmatch(r'\s*(\d{1,2}):(\d{2})\s*', str(hhmm or ''))
     return int(match[1]) * 60 + int(match[2]) if match else None
 
 
 def _label(event: dict) -> str:
+    """An appointment in a check message: 'Title 09:00-10:00 (location)'."""
     return f"{event.get('title', 'appointment')} {event.get('start')}-{event.get('end')} ({event.get('location') or ONLINE})"
 
 
@@ -77,6 +79,7 @@ def check_connection(connection: dict, origin: str, destination: str, events, re
     conflicts, warnings, notes = [], [], []
     apps = appointments(events)
 
+    # 1. Appointments during the journey: in person = conflict, online = warning.
     for event in apps:
         if event['_start'] < arr and event['_end'] > dep:  # overlaps the journey
             if event['_place'] == ONLINE:
@@ -84,6 +87,7 @@ def check_connection(connection: dict, origin: str, destination: str, events, re
             else:
                 conflicts.append(f"overlaps {_label(event)}: you are on the train")
 
+    # 2. Where the user is before departure: the last in-person appointment must be at the origin.
     in_person = [e for e in apps if e['_place'] != ONLINE]
     before = [e for e in in_person if e['_end'] <= dep]
     if before and before[-1]['_place'] not in (origin, UNKNOWN):
@@ -92,6 +96,8 @@ def check_connection(connection: dict, origin: str, destination: str, events, re
     elif before:
         notes.append(f"leaves {dep - before[-1]['_end']} min after {_label(before[-1])} ends")
 
+    # 3. Where the user must be after arrival. Only the first in-person appointment after arrival
+    #    counts (every branch ends the loop): later ones depend on where the user goes next.
     after = [e for e in in_person if e['_start'] >= arr]
     for event in after:
         if event['_place'] == destination:
@@ -119,7 +125,9 @@ def check_connection(connection: dict, origin: str, destination: str, events, re
                              + ', '.join(f"{c.get('train')} {c.get('departure')}-{c.get('arrival')}" for c in back))
         break
 
-    for event in apps:  # only when it is close: more notes cost tokens with every later step
+    # 4. An online appointment soon after arrival, only when it is close (within an hour):
+    #    more notes cost tokens with every later step.
+    for event in apps:
         if event['_place'] == ONLINE and 0 <= event['_start'] - arr <= 60:
             notes.append(f"arrives {event['_start'] - arr} min before the online appointment {_label(event)}")
             break

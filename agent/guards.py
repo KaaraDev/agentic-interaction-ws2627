@@ -44,6 +44,8 @@ def wrong_language(answer: str, question: str) -> str | None:
     written = language_of(answer, min_hits=5)  # stricter: an answer quotes German data values
     return wanted if wanted and written and written != wanted else None
 
+
+# Month names and abbreviations in German and English, as they appear in dates like "4. Nov. 2026".
 MONTHS = {
     'jan': 1, 'januar': 1, 'january': 1, 'feb': 2, 'februar': 2, 'february': 2,
     'mär': 3, 'märz': 3, 'maerz': 3, 'mar': 3, 'march': 3, 'apr': 4, 'april': 4,
@@ -124,9 +126,11 @@ def fetched_days(results) -> set[str]:
 
 
 def unfetched_days(answer: str, results) -> list[str]:
+    """Dates the answer mentions for which no tool fetched data, sorted; empty if there are none."""
     return sorted(dates_in(answer) - fetched_days(results))
 
 
+# Train kind and number, with or without a space: "ICE 596", "RE57412".
 _TRAIN = re.compile(r'\b(ICE|IRE|IC|EC|RE|RB)\s?(\d{1,5})\b')
 
 
@@ -195,6 +199,7 @@ def unreported_conflicts(answer: str, results) -> dict[str, str]:
 
 
 def unknown_trains(answer: str, results, question: str = '') -> list[str]:
+    """Trains the answer names that no successful tool result contains, sorted; empty if none."""
     # Trains the user named may appear in a correct answer ("ICE 999 does not run that day").
     known = _trains(question)
     for result in results:

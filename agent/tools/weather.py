@@ -6,7 +6,9 @@ NAME = 'get_weather'
 
 
 def weather_tool(data_base_url: str) -> Tool:
+    """The get_weather tool, reading the mock data under `data_base_url`."""
     def get_weather(city: str, day: str) -> str:
+        """The forecast as compact JSON; an explicit 'available: false' result if there is none."""
         day = iso_day(day)
         if (slug := known_city(city)) is None:
             return unknown_city_result(city, day)
@@ -39,6 +41,7 @@ def weather_tool(data_base_url: str) -> Tool:
 
 
 def _compact(data, city: str, day: str) -> dict:
+    """Only the fields an answer needs, with the rain probability as a percentage string."""
     if not isinstance(data, dict):
         return {"city": city, "date": day, "forecast": data}
     result = {"city": city, "date": day, "available": True}

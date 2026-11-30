@@ -13,6 +13,7 @@ MAX_RESULT_CHARS = 4000  # keeps a single tool result from eating the token budg
 
 @dataclass(frozen=True)
 class Tool:
+    """One tool as the model sees it (name, description, JSON schema) plus the code that runs it."""
     name: str
     description: str
     parameters: dict           # JSON schema of the arguments
@@ -21,12 +22,15 @@ class Tool:
     describe: Callable[..., str] | None = None
 
     def schema(self) -> dict:
+        """The tool in the OpenAI 'tools' format sent with every model request."""
         return {"type": "function",
                 "function": {"name": self.name, "description": self.description, "parameters": self.parameters}}
 
 
 @dataclass(frozen=True)
 class ToolResult:
+    """The outcome of one tool call. ok=False marks an error or a call that was not approved;
+    the content goes to the model either way, so it can react."""
     tool: str
     args: dict
     content: str  # what the model gets to see
@@ -34,13 +38,18 @@ class ToolResult:
 
 
 class ToolRegistry:
+    """The agent's tools by name. Every problem with a call becomes an error result for the model,
+    so the agent loop never has to catch a tool exception."""
+
     def __init__(self, tools: list[Tool]):
         self._tools = {tool.name: tool for tool in tools}
 
     def names(self) -> list[str]:
+        """The tool names, e.g. for the correction after a garbled tool call."""
         return list(self._tools)
 
     def schemas(self) -> list[dict]:
+        """The schemas of all tools, sent with every model request."""
         return [tool.schema() for tool in self._tools.values()]
 
     def describe(self, name: str, raw_args: str | None) -> tuple[str, ToolResult | None]:
@@ -80,6 +89,8 @@ class ToolRegistry:
         return ToolResult(name, args, content, ok=True)
 
     def _parse(self, name: str, raw_args: str | None) -> tuple[dict, ToolResult | None]:
+        """(arguments, None), or (arguments so far, error result) for invalid JSON, arguments that
+        are not an object, or an unknown tool name."""
         try:
             args = json.loads(raw_args or '{}')
         except json.JSONDecodeError as e:
@@ -92,4 +103,5 @@ class ToolRegistry:
 
     @staticmethod
     def _error(name: str, args: dict, message: str) -> ToolResult:
+        """An error result in the shape the model gets: {"error": message}, ok=False."""
         return ToolResult(name, args, json.dumps({"error": message}), ok=False)

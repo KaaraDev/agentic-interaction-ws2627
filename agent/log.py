@@ -13,6 +13,12 @@ LOG_DIR = Path(__file__).resolve().parent.parent / 'logs'
 
 
 class RunLog:
+    """Writes the events of one run to logs/<YYYYMMDD-HHMMSS>_<run_id>.jsonl.
+
+    The file is opened for every event, so the log is complete up to the last event written even if
+    the process is killed. Nothing is ever printed; the log is for checking a run afterwards.
+    """
+
     def __init__(self, model: str | None, condition: str | None = None, log_dir: Path = LOG_DIR):
         self.model = model
         self.condition = condition  # as set in the environment, even if invalid (then the run stops)
@@ -26,13 +32,16 @@ class RunLog:
         self.token_summary: str | None = None  # running total, replaced after every model call
 
     def note(self, text: str) -> None:
+        """Remember something that is not an event of its own (a wait, a retry, a nudge, a guard)."""
         self._notes.append(text)
 
     @property
     def notes(self) -> list[str]:
+        """All notes, plus the token total of the run if the endpoint reported usage."""
         return self._notes + ([self.token_summary] if self.token_summary else [])
 
     def write(self, event: str, **fields) -> None:
+        """Append one event; `fields` are the other spec fields (tool, args, ok, duration_ms)."""
         entry = {
             'ts': datetime.now(timezone.utc).isoformat(),
             'run_id': self.run_id,

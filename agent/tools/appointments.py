@@ -19,6 +19,7 @@ _TIME = re.compile(r'^([01]?\d|2[0-3]):([0-5]\d)$')
 
 
 def _hhmm(value, field: str) -> str:
+    """The time as HH:MM ('9:05' -> '09:05'); raises ToolError if it is no 24-hour time."""
     match = _TIME.match(str(value or '').strip())
     if not match:
         raise ToolError(f"Invalid {field} time {value!r}, expected HH:MM (24-hour clock).")
@@ -46,7 +47,9 @@ def describe(day=None, start=None, end=None, title=None, location='') -> str:
 
 
 def appointment_tool(calendar_file: Path = CALENDAR_FILE) -> Tool:
+    """The create_appointment tool, writing to `calendar_file` (var/calendar.jsonl by default)."""
     def create_appointment(day, start, end, title, location='') -> str:
+        """Validate, append one JSON line, and return the stored appointment (empty fields left out)."""
         appointment = _appointment(day, start, end, title, location)
         calendar_file.parent.mkdir(parents=True, exist_ok=True)
         with open(calendar_file, 'a', encoding='utf-8') as f:
@@ -70,5 +73,5 @@ def appointment_tool(calendar_file: Path = CALENDAR_FILE) -> Tool:
             "required": ["day", "start", "end", "title"],
         },
         func=create_appointment,
-        describe=describe,
+        describe=describe,  # validates as well: an invalid call is never put to the user
     )

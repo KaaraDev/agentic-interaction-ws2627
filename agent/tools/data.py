@@ -17,6 +17,7 @@ _CITY_ALIASES = {'munich': 'muenchen', 'münchen': 'muenchen', 'munchen': 'muenc
 
 
 def iso_day(value) -> str:
+    """The day as YYYY-MM-DD; raises ToolError (the model gets the message) for anything else."""
     try:
         return date.fromisoformat(str(value)).isoformat()
     except (TypeError, ValueError):
@@ -24,6 +25,7 @@ def iso_day(value) -> str:
 
 
 def city_slug(value) -> str:
+    """The slug for a city name or alias ('Munich' -> 'muenchen'); raises ToolError if unknown."""
     name = str(value or '').strip().lower()
     slug = _CITY_ALIASES.get(name, name)
     if slug not in CITIES:

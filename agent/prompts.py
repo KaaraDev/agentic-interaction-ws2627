@@ -5,6 +5,11 @@ from .guards import language_of
 
 
 def system_prompt(today: date) -> str:
+    """Role, what the tools can and cannot do, and the rules for a good answer.
+
+    Identical in both conditions: the condition (preview / direct) must never appear here, so the
+    model behaves the same and only the approval step differs.
+    """
     return (
         f"You are a day and travel planning assistant. Today is {today.isoformat()}. "
         "Your tools read the user's calendar, weather forecasts and train connections, and "
@@ -55,11 +60,13 @@ def language_reminder(question: str) -> str:
 
 
 def wrong_language(language: str) -> str:
+    """Correction for an answer in the other language (guards.wrong_language)."""
     return (f"Your answer is not in {language}, the language of the user's question. "
             f"Give the complete answer again, entirely in {language}.")
 
 
 def parse_failed(tool_names: list[str]) -> str:
+    """Correction after output the endpoint could not parse, e.g. a tool name with junk appended."""
     return ("Your last output could not be parsed. Reply again with a valid tool call: use exactly one of "
             f"these tool names, without anything appended: {', '.join(tool_names)}, and valid JSON arguments. "
             "Only if you already have all the data the question needs, give the final answer as plain text "
@@ -67,6 +74,7 @@ def parse_failed(tool_names: list[str]) -> str:
 
 
 def empty_answer(calls_done: list[str]) -> str:
+    """Correction for an empty or cut-off answer: lists what was fetched, so the model can go on."""
     return ("Your last output was empty or cut off. Successful tool calls so far: "
             f"{', '.join(calls_done) or 'none'}. Check the original question: if information is still "
             "missing, make the tool calls for it now (keep your reasoning short). Only when everything "
@@ -74,6 +82,7 @@ def empty_answer(calls_done: list[str]) -> str:
 
 
 def unfetched_days(days: list[str]) -> str:
+    """Correction for an answer about days no tool fetched (guards.unfetched_days)."""
     return (f"Your answer talks about {', '.join(days)}, but you have not fetched any data for "
             f"{'this day' if len(days) == 1 else 'these days'}. Fetch what the question needs for "
             f"{'it' if len(days) == 1 else 'them'} with the matching tool now, then give the complete "
@@ -81,6 +90,7 @@ def unfetched_days(days: list[str]) -> str:
 
 
 def unreported_conflicts(conflicts: dict[str, str]) -> str:
+    """Correction for an answer that mentions non-fitting trains without saying so."""
     listed = '; '.join(f"{train}: {reason}" for train, reason in sorted(conflicts.items()))
     return ("According to the calendar check in the get_connections result, these connections do NOT fit: "
             f"{listed}. Your answer mentions them without saying so. Give the complete answer again and "
@@ -88,6 +98,7 @@ def unreported_conflicts(conflicts: dict[str, str]) -> str:
 
 
 def unknown_trains(trains: list[str]) -> str:
+    """Correction for an answer naming trains no tool returned (guards.unknown_trains)."""
     return (f"Your answer names {', '.join(trains)}, but no tool result contains "
             f"{'this train' if len(trains) == 1 else 'these trains'}. Use only connections returned by "
             "get_connections; if there is no data for a route or day, say so. Give the complete answer again.")

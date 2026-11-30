@@ -49,8 +49,11 @@ def _summary(check: dict) -> dict:
 
 
 def transit_tool(data_base_url: str) -> Tool:
+    """The get_connections tool: connections from the mock data, each checked against the calendar."""
     # 'origin' / 'destination' instead of 'from' / 'to': 'from' is a Python keyword.
     def get_connections(origin: str, destination: str, day: str) -> str:
+        """The connections as JSON, each with its calendar 'check', plus 'fitting_trains'.
+        An unknown city or a route without data gives an explicit 'available: false' result."""
         day = iso_day(day)
         for city in (origin, destination):
             if known_city(city) is None:
@@ -67,7 +70,7 @@ def transit_tool(data_base_url: str) -> Tool:
             return to_json(data)
         result = {"from": origin, "to": destination, "date": day, "available": True}
         events, calendar_note = _calendar(data_base_url, day)
-        if events is None:
+        if events is None:  # calendar unreadable: connections go out unchecked, calendar_check says why
             result["calendar_check"] = calendar_note
             result["connections"] = connections
         else:

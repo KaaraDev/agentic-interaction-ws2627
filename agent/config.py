@@ -18,6 +18,10 @@ CONDITIONS = ('preview', 'direct')  # study conditions, see agent/approval.py
 
 @dataclass(frozen=True)
 class Config:
+    """All settings of one run, built once by from_env() and frozen for the run.
+
+    temperature and max_pauses have no environment variable; they keep the defaults below.
+    """
     # required
     base_url: str
     model: str
@@ -42,6 +46,8 @@ class Config:
 
     @classmethod
     def from_env(cls) -> 'Config':
+        """Read and validate the settings. Raises ConfigError (exit code 1) for a missing or invalid
+        CONDITION, a missing required variable or a value that is not a number."""
         condition = os.getenv('CONDITION')
         if condition not in CONDITIONS:
             raise ConfigError(("CONDITION is not set" if condition is None else f"Invalid CONDITION={condition!r}")
