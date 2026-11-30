@@ -1,13 +1,16 @@
 # agentic-interaction-ws2627
 
-Day and travel planning agent: the model calls read-only tools on the mock data as many times as
-the task needs, and then answers.
+Day and travel planning agent: the model calls tools on the mock data as many times as the task
+needs, and then answers. The read tools only read; `create_appointment` is the one action with an
+effect (it writes to `var/calendar.jsonl`). How that action is approved depends on the study
+condition (`CONDITION=preview` or `direct`, see [Conditions](#conditions-preview-and-direct)).
 
 | Tool | Endpoint under `DATA_BASE_URL` | Arguments |
 |---|---|---|
 | `get_calendar_day` | `calendar/{day}.json` | `day` |
 | `get_weather` | `weather/{city}/{day}.json` | `city`, `day` |
 | `get_connections` | `transit/{origin}/{destination}/{day}.json` | `origin`, `destination`, `day` |
+| `create_appointment` | writes one line to `var/calendar.jsonl` (local, not committed) | `day`, `start`, `end`, `title`, optional `location` |
 
 Days are `YYYY-MM-DD`, cities the slugs `ulm` and `muenchen` (the schema restricts them to these;
 `munich` / `München` are mapped to `muenchen`; any other city, e.g. Berlin, gets a "no data for
@@ -41,16 +44,68 @@ OPENAI_API_KEY=<your Groq key>
 DATA_BASE_URL=https://jhbelz.github.io/agentic-interaction-data/v1
 ```
 
+`CONDITION` is required as well (`preview` or `direct`); it is meant to be set per run (see below).
+
 ## Run
 
-From the repository root:
+From the repository root, always with a condition:
 
 ```bash
-python -m agent "What is on 29 Oct 2026 and on 30 Oct 2026?"
-python -m agent "How do I get to Munich on 29 Oct 2026, and do I need an umbrella?"
+CONDITION=preview python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."
+CONDITION=direct  python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."
+CONDITION=direct  python -m agent "How do I get to Munich on 29 Oct 2026, and do I need an umbrella?"
 ```
 
-The answer is printed to standard output (exit code 0).
+PowerShell:
+
+```powershell
+$env:CONDITION = 'preview'; python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."
+$env:CONDITION = 'direct';  python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."
+```
+
+The answer is printed to standard output (exit code 0). Without `CONDITION`, or with any other
+value, the agent does not run: it stops with an error message (exit code 1).
+
+## Conditions: preview and direct
+
+The two conditions of the study. Nothing else differs between them: both use the same system
+prompt, the same tools, the same model and the same agent loop. The condition is not in the system
+prompt, so the model never learns which one it runs in; only the approval step in the loop
+(`agent/approval.py`, called from `Agent._run_tools`) behaves differently.
+
+- **Irreversible tools** are defined in one place: `IRREVERSIBLE_TOOLS` in `agent/approval.py`
+  (currently `create_appointment`; the agent has no tool to delete an appointment again). The
+  approval step decides on these tools only; reading tools always run without asking.
+- **`CONDITION=preview`**: before a step that contains an irreversible action runs, the plan of
+  that step is shown (every call, marked "runs without asking" or "needs your approval"). Then the
+  agent asks before every irreversible action, one at a time: `... [y/N]`. Only `y`/`yes`
+  (`j`/`ja`) approves; `n`, anything else or no input (Enter, closed stdin) means *not approved*.
+  `var/calendar.jsonl` is written only after a yes. `AUTO_APPROVE=1` approves without asking.
+- **`CONDITION=direct`**: everything runs without asking; after the answer, a report lists every
+  irreversible action that was carried out.
+- **Denial**: the action is not carried out; the model receives "not approved, nothing was changed,
+  do not retry" as the tool result, keeps planning and answers; the run ends normally (exit code 0)
+  and nothing is added to `var/calendar.jsonl`.
+- An action with invalid arguments (e.g. end before start) is not asked about: the model gets the
+  error back and can correct it.
+- Plan, questions and report go to standard error; standard output only carries the answer.
+
+```bash
+echo y | CONDITION=preview python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."
+echo n | CONDITION=preview python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."
+AUTO_APPROVE=1 CONDITION=preview python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."
+```
+
+`create_appointment` appends one JSON line per appointment to `var/calendar.jsonl` in the repository
+folder, with the fields of the mock appointments (`id`, `date`, `start`, `end`, `all_day`, `title`,
+`location`). `var/` is in `.gitignore`. The mock data stay unchanged, and calendar lookups still
+read only from the mock data, so a created appointment does not show up in `get_calendar_day`.
+
+**Amershi et al. (2019).** Our approval dialog violates G9 (*support efficient correction*): the
+user can only accept or reject the proposed appointment, so changing just its time or title means
+saying no and starting a new request. It also violates G16 (*convey the consequences of user
+actions*): the question does not say that the agent cannot undo the entry once it is written, nor
+does it show whether the new appointment collides with existing ones.
 
 ## Code structure
 
@@ -64,10 +119,12 @@ agent/
     base.py       Tool, ToolRegistry: tools describe themselves to the model and are run by name
     data.py       shared data access: fetch_json (404 -> None), iso_day, city_slug
     calendar.py   get_calendar_day
+    appointments.py create_appointment (writes var/calendar.jsonl)
     weather.py    get_weather
     transit.py    get_connections (with the calendar check of every connection)
     schedule.py   check_connection(): does a connection fit the appointments of the day?
     __init__.py   build_registry(): the tools the agent gets (a new tool is added here)
+  approval.py     IRREVERSIBLE_TOOLS and the approval step: PreviewGate (asks) / DirectGate (reports)
   policies.py     what to do at the token limit: ask the user (AskUser) or wait (WaitAlone)
   guards.py       checks on an answer before it is accepted (no unfetched days, no unknown trains)
   prompts.py      all texts sent to the model
@@ -138,7 +195,9 @@ Keeping token use low (every step sends the whole conversation again):
 
 Each run writes its own JSONL file to `logs/` (not committed) with the fields
 `ts`, `run_id`, `event` (`user_task`, `tool_call`, `tool_result`, `final`, `error`),
-`tool`, `args`, `ok`, `model` and `duration_ms`. Every run ends with exactly one `final`
+`tool`, `args`, `ok`, `model`, `duration_ms` and `condition` (on every line, as set in the
+environment). In `preview`, each irreversible action adds `approval_request` followed by
+`approval_granted` or `approval_denied` (with `args.auto: true` under `AUTO_APPROVE=1`). Every run ends with exactly one `final`
 (success, written after the answer was printed) or `error` event, so the log shows how the run
 ended. Rate-limit waits, retries, nudges and the tokens used by the run are listed in
 `args.notes` of that last event.
