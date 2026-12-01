@@ -5,7 +5,7 @@ the model reports a computed result instead of comparing times itself.
 """
 from ..errors import ToolError
 from .base import Tool
-from .data import CITIES, fetch_json, iso_day, known_city, to_json, unknown_city_result
+from .data import fetch_json, iso_day, known_city, to_json, unknown_city_result
 from .schedule import check_connection
 
 NAME = 'get_connections'
@@ -93,10 +93,13 @@ def transit_tool(data_base_url: str) -> Tool:
         parameters={
             "type": "object",
             "properties": {
-                "origin": {"type": "string", "enum": list(CITIES),
-                           "description": "Departure city slug: 'ulm' or 'muenchen' (Munich)."},
-                "destination": {"type": "string", "enum": list(CITIES),
-                                "description": "Arrival city slug: 'ulm' or 'muenchen' (Munich)."},
+                # No enum: a city without data must reach the tool, which then answers "no data".
+                "origin": {"type": "string",
+                           "description": "Departure city slug: 'ulm' or 'muenchen' (Munich). Any other "
+                                          "city as asked; the result then says there is no data."},
+                "destination": {"type": "string",
+                                "description": "Arrival city slug: 'ulm' or 'muenchen' (Munich). Any other "
+                                               "city as asked; the result then says there is no data."},
                 "day": {"type": "string",
                         "description": "The day of travel in ISO format YYYY-MM-DD, e.g. 2026-10-29."},
             },

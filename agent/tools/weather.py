@@ -1,6 +1,6 @@
 """Weather tool: the forecast for one city and day from {DATA_BASE_URL}/weather/{city}/{YYYY-MM-DD}.json."""
 from .base import Tool
-from .data import CITIES, fetch_json, iso_day, known_city, to_json, unknown_city_result
+from .data import fetch_json, iso_day, known_city, to_json, unknown_city_result
 
 NAME = 'get_weather'
 
@@ -29,8 +29,11 @@ def weather_tool(data_base_url: str) -> Tool:
         parameters={
             "type": "object",
             "properties": {
-                "city": {"type": "string", "enum": list(CITIES),
-                         "description": "City slug: 'ulm' or 'muenchen' (Munich)."},
+                # No enum: a city without data (e.g. Berlin) must reach the tool, which then answers
+                # "no data"; with an enum the model would fetch another city's weather instead.
+                "city": {"type": "string",
+                         "description": "City slug: 'ulm' or 'muenchen' (Munich). For any other city "
+                                        "pass its name as asked; the result then says there is no data."},
                 "day": {"type": "string",
                         "description": "The day in ISO format YYYY-MM-DD, e.g. 2026-10-29."},
             },

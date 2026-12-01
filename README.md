@@ -12,9 +12,10 @@ condition (`CONDITION=preview` or `direct`, see [Conditions](#conditions-preview
 | `get_connections` | `transit/{origin}/{destination}/{day}.json` | `origin`, `destination`, `day` |
 | `create_appointment` | writes one line to `var/calendar.jsonl` (local, not committed) | `day`, `start`, `end`, `title`, optional `location` |
 
-Days are `YYYY-MM-DD`, cities the slugs `ulm` and `muenchen` (the schema restricts them to these;
-`munich` / `München` are mapped to `muenchen`; any other city, e.g. Berlin, gets a "no data for
-this city" result). HTTP 404 means
+Days are `YYYY-MM-DD`, cities the slugs `ulm` and `muenchen` (`munich` / `München` are mapped to
+`muenchen`). Any other city, e.g. Berlin, is passed on as asked and gets a "no data for this city"
+result; the schema deliberately has no city `enum`, since that made the model fetch Ulm's weather
+for a question about Berlin. HTTP 404 means
 *no data*: the tool returns an explicit "no data … do not guess" result instead of failing, so the
 agent says that there is no data rather than, e.g., reading a missing forecast as "no rain".
 
