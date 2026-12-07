@@ -5,9 +5,11 @@ Every model call is one step; at most `config.max_steps` steps per run. Problems
 loop so a single bad step does not end the run. RunAborted ends it.
 """
 import json
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Callable
 
 from . import prompts
 from .approval import ApprovalGate, PlannedCall, is_irreversible, not_approved_result
@@ -44,21 +46,26 @@ class Agent:
 
     The agent loop decides nothing about the content: it executes what the model asks for, lets the
     approval gate stop irreversible calls, and checks the final answer with the guards.
+    `action_check` (trigger.travel_block_check in a triggered run) can refuse an irreversible call:
+    it is then not carried out and never put to the gate.
     """
 
     def __init__(self, config: Config, client, tools: ToolRegistry, pause_policy: PausePolicy, log: RunLog,
-                 gate: ApprovalGate | None = None):
+                 gate: ApprovalGate | None = None,
+                 action_check: Callable[[PlannedCall, list[ToolResult]], ToolResult | None] | None = None):
         self.config = config
         self.client = client          # anything with complete(messages) -> Completion
         self.tools = tools
         self.pause_policy = pause_policy
         self.log = log
         self.gate = gate or ApprovalGate()  # the only difference between the two conditions
+        self.action_check = action_check    # (call, results so far) -> refusal result or None
 
-    def run(self, task: str) -> tuple[str, int]:
-        """Returns (answer, duration of the last model call in ms). Raises RunAborted."""
+    def run(self, task: str, today: date | None = None) -> tuple[str, int]:
+        """Returns (answer, duration of the last model call in ms). Raises RunAborted.
+        `today` is the date in the system prompt; a triggered run passes the date of the context."""
         state = RunState(task=task, messages=[
-            {"role": "system", "content": prompts.system_prompt(date.today())},
+            {"role": "system", "content": prompts.system_prompt(today or date.today())},
             {"role": "user", "content": task},
         ])
         while state.steps < self.config.max_steps:
@@ -124,6 +131,8 @@ class Agent:
             started = time.perf_counter()
             if invalid is not None:      # nobody is asked about a call that cannot run as given
                 result = invalid
+            elif is_irreversible(name) and (refused := self._refused(plan, state.results)):
+                result = refused         # not feasible: not carried out, nobody is asked
             elif is_irreversible(name) and not self.gate.approve(plan):
                 result = not_approved_result(plan)
             else:
@@ -135,6 +144,19 @@ class Agent:
 
             state.results.append(result)
             state.messages.append({"role": "tool", "tool_call_id": call.get('id', ''), "content": result.content})
+
+    def _refused(self, plan: PlannedCall, results: list[ToolResult]) -> ToolResult | None:
+        """The action check's refusal of an irreversible call, if any. Checked when the call is about
+        to run, so results of earlier calls in the same step count."""
+        if self.action_check is None or (refused := self.action_check(plan, results)) is None:
+            return None
+        try:
+            reason = json.loads(refused.content).get('reason') or 'refused'
+        except (json.JSONDecodeError, AttributeError):
+            reason = 'refused'
+        self.log.note(f'{plan.tool} refused ({reason}): {plan.description}')
+        print(f"Not carried out ({reason}): {plan.description}", file=sys.stderr, flush=True)
+        return refused
 
     def _accept_answer(self, state: RunState, completion: Completion) -> str | None:
         """The answer if it can be accepted; otherwise the model is corrected and None returned."""

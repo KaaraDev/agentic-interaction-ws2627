@@ -29,6 +29,9 @@ class Config:
     data_base_url: str
     condition: str                   # preview: show the plan and ask first; direct: run, report afterwards
     auto_approve: bool = False       # AUTO_APPROVE=1: preview approves without asking
+    # --trigger only: NOW (same format as 'now' in context.json) replaces the time from the context;
+    # kept as text here and parsed by agent/trigger.py, so a requested run never depends on it
+    now: str | None = None
     # agent loop
     max_steps: int = 30              # model calls per run; reaching it ends the run as an error
     # model requests: only tokens actually used count against the limit, so this is a cap against
@@ -65,6 +68,7 @@ class Config:
                 data_base_url=os.getenv('DATA_BASE_URL').rstrip('/'),
                 condition=condition,
                 auto_approve=os.getenv('AUTO_APPROVE') == '1',
+                now=(os.getenv('NOW') or '').strip() or None,
                 max_steps=int(os.getenv('MAX_STEPS', cls.max_steps)),
                 max_completion_tokens=int(os.getenv('MAX_COMPLETION_TOKENS', cls.max_completion_tokens)),
                 reasoning_effort=os.getenv('REASONING_EFFORT', 'low' if 'gpt-oss' in model else ''),

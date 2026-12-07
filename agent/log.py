@@ -1,8 +1,10 @@
 """Run log: one JSONL file per run in logs/, one line per event.
 
 Events (interface specification): user_task, tool_call, tool_result, final, error; in the preview
-condition also approval_request followed by approval_granted or approval_denied.
-Fields: ts, run_id, event, tool, args, ok, model, duration_ms, and condition on every line.
+condition also approval_request followed by approval_granted or approval_denied; a run started with
+--trigger begins with a 'trigger' event (time, quiet hours, signals, decision).
+Fields: ts, run_id, event, tool, args, ok, model, duration_ms, and on every line condition and
+origin ('request' for python -m agent "<task>", 'trigger' for python -m agent --trigger).
 """
 import json
 import uuid
@@ -19,9 +21,11 @@ class RunLog:
     the process is killed. Nothing is ever printed; the log is for checking a run afterwards.
     """
 
-    def __init__(self, model: str | None, condition: str | None = None, log_dir: Path = LOG_DIR):
+    def __init__(self, model: str | None, condition: str | None = None, log_dir: Path = LOG_DIR,
+                 origin: str = 'request'):
         self.model = model
         self.condition = condition  # as set in the environment, even if invalid (then the run stops)
+        self.origin = origin        # 'request' (a task was given) or 'trigger' (started by --trigger)
         self.run_id = uuid.uuid4().hex[:8]
         log_dir.mkdir(exist_ok=True)
         stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -48,6 +52,7 @@ class RunLog:
             'event': event,
             'model': self.model,
             'condition': self.condition,
+            'origin': self.origin,
             **fields,
         }
         with open(self.path, 'a', encoding='utf-8') as f:

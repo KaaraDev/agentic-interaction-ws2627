@@ -6,6 +6,8 @@ unknown_trains(): train numbers (e.g. ICE 596) in the answer that neither a tool
                   question contains.
 unreported_conflicts(): trains that get_connections marked as conflicting with the calendar, but
                   that the answer mentions without saying so.
+fitting_connections(): the connections get_connections marked as fitting the calendar (used by
+                  the feasibility check of a triggered run, agent/trigger.py).
 language_of():    English or German, from common function words; used to name the answer language
                   in the reminder and to reject an answer in the wrong language.
 """
@@ -155,10 +157,8 @@ _NONE_FITS = re.compile(
     r'\b(fits?|suit|works?|passt|passen|geeignet|möglich|moeglich|rechtzeitig|in time|on time)', re.I)
 
 
-def _checked_connections(results) -> tuple[dict[str, str], bool]:
-    """({train: first conflict} for connections get_connections marked as not fitting,
-    whether some connection on that route fits at all)."""
-    conflicting, any_fits = {}, False
+def _checked(results):
+    """(day, connection, check) for every connection with a calendar check in a get_connections result."""
     for result in results:
         if result.tool != 'get_connections' or not result.ok:
             continue
@@ -166,15 +166,30 @@ def _checked_connections(results) -> tuple[dict[str, str], bool]:
             data = json.loads(result.content)
         except json.JSONDecodeError:
             continue
-        for connection in data.get('connections', []) if isinstance(data, dict) else []:
+        if not isinstance(data, dict):
+            continue
+        for connection in data.get('connections', []):
             check = connection.get('check') if isinstance(connection, dict) else None
-            if not isinstance(check, dict):
-                continue
-            if check.get('fits') is False:
-                for train in _trains(str(connection.get('train', ''))):
-                    conflicting[train] = (check.get('conflicts') or ['conflict'])[0]
-            elif check.get('fits'):
-                any_fits = True
+            if isinstance(check, dict):
+                yield data.get('date'), connection, check
+
+
+def fitting_connections(results) -> list[dict]:
+    """The connections get_connections marked as fitting the calendar, each with its 'date'."""
+    return [{**connection, 'date': day} for day, connection, check in _checked(results)
+            if check.get('fits') is True]
+
+
+def _checked_connections(results) -> tuple[dict[str, str], bool]:
+    """({train: first conflict} for connections get_connections marked as not fitting,
+    whether some connection on that route fits at all)."""
+    conflicting, any_fits = {}, False
+    for _, connection, check in _checked(results):
+        if check.get('fits') is False:
+            for train in _trains(str(connection.get('train', ''))):
+                conflicting[train] = (check.get('conflicts') or ['conflict'])[0]
+        elif check.get('fits'):
+            any_fits = True
     return conflicting, any_fits
 
 

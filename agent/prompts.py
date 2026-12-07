@@ -1,5 +1,5 @@
 """Every text the agent sends to the model, in one place."""
-from datetime import date
+from datetime import date, datetime
 
 from .guards import language_of
 
@@ -46,6 +46,44 @@ def system_prompt(today: date) -> str:
         "Write the whole answer in the language of the user's question: an English question gets an "
         "English answer, a German question a German answer, even though the calendar entries are German."
     )
+
+
+def trigger_task(signals: list[dict], now: datetime, home: str) -> str:
+    """The task of a triggered run (python -m agent --trigger), made from the context signals.
+
+    Written in English, so the answer is in English, too (the notes in context.json are German).
+    The signals carry no date: they are about the day of `now`. Several signals become one numbered
+    task, so the run still acts once.
+    """
+    day, clock = now.date().isoformat(), now.strftime('%H:%M')
+    parts = []
+    for i, signal in enumerate(signals, 1):
+        kind, note = signal.get('type') or 'unknown', str(signal.get('note') or '').strip()
+        if kind == 'travel_time':
+            parts.append(
+                f"{i}. Signal travel_time: \"{note}\" Fetch the calendar of {day} and the train connections "
+                "from the city of the earlier appointment to the city of the later one. If a connection fits "
+                f"(its check says fits: true) and departs at {clock} or later, block its travel time with "
+                "create_appointment: title 'Reisezeit <train>', from its departure to its arrival. If no "
+                "connection fits, create nothing: say clearly that there is no feasible solution and why "
+                "(what each connection conflicts with).")
+        else:
+            parts.append(
+                f"{i}. Signal {kind}: \"{note}\" Check with your tools whether something needs to be done "
+                f"about it on {day}. Create an appointment only if the fetched data shows a feasible "
+                "solution; otherwise create nothing and say why.")
+    return (f"Nobody asked you this: the run was started by a signal in the user's context. It is now "
+            f"{now.strftime('%A')} {day}, {clock}; the user is at home in {home}. Work on this:\n"
+            + '\n'.join(parts)
+            + "\nAnswer briefly: what the signal was, what you checked, and what you did or why nothing "
+              "could be done.")
+
+
+def not_feasible() -> str:
+    """Tool result for an appointment a triggered run may not create (trigger.travel_block_check)."""
+    return ("NOT carried out, nothing was created: this appointment does not match a connection that "
+            "get_connections marked as fitting (fits: true) and that has not left yet. Do not try it again; "
+            "tell the user that there is no feasible solution and why.")
 
 
 def language_reminder(question: str) -> str:
