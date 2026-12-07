@@ -4,6 +4,8 @@ Day and travel planning agent: the model calls tools on the mock data as many ti
 needs, and then answers. The read tools only read; `create_appointment` is the one action with an
 effect (it writes to `var/calendar.jsonl`). How that action is approved depends on the study
 condition (`CONDITION=preview` or `direct`, see [Conditions](#conditions-preview-and-direct)).
+Started with `--trigger` instead of a task, the agent decides for itself whether a signal in the
+context calls for action (see [Trigger](#trigger---trigger)).
 
 | Tool | Endpoint under `DATA_BASE_URL` | Arguments |
 |---|---|---|
@@ -84,6 +86,13 @@ prompt, so the model never learns which one it runs in; only the approval step i
   `var/calendar.jsonl` is written only after a yes. `AUTO_APPROVE=1` approves without asking.
 - **`CONDITION=direct`**: everything runs without asking; after the answer, a report lists every
   irreversible action that was carried out.
+- **Refused in code, in both conditions**: an irreversible call that an action check refuses is
+  not carried out and never put to the user; stderr shows `Not carried out (<reason>): ...` and the
+  model is told why. In every run, `copy_check()` (`agent/approval.py`) refuses a
+  `create_appointment` whose title contains the title of an existing appointment of that day
+  (e.g. "Standup Projektteam - online"): the agent cannot move, change or announce appointments,
+  and a copy would pretend it had. Only appointments that `get_calendar_day` returned in the run
+  are known. A triggered run adds the feasibility check (see [Trigger](#trigger---trigger)).
 - **Denial**: the action is not carried out; the model receives "not approved, nothing was changed,
   do not retry" as the tool result, keeps planning and answers; the run ends normally (exit code 0)
   and nothing is added to `var/calendar.jsonl`.
@@ -108,11 +117,71 @@ saying no and starting a new request. It also violates G16 (*convey the conseque
 actions*): the question does not say that the agent cannot undo the entry once it is written, nor
 does it show whether the new appointment collides with existing ones.
 
+## Trigger: `--trigger`
+
+The second entry point. `python -m agent --trigger` is given no task: it reads `context.json` under
+`DATA_BASE_URL` (current time `now`, `quiet_hours`, `signals`) on every run and decides for itself
+whether there is anything to do. It is a single run, as a cron entry would start it: no service, no
+loop.
+
+```bash
+CONDITION=direct python -m agent --trigger                       # now = 07:20 from the context: acts
+NOW=2026-10-29T23:10 CONDITION=direct python -m agent --trigger  # inside the quiet hours: does nothing
+```
+
+PowerShell:
+
+```powershell
+$env:CONDITION = 'direct'; python -m agent --trigger
+$env:NOW = '2026-10-29T23:10'; $env:CONDITION = 'direct'; python -m agent --trigger; Remove-Item Env:NOW
+```
+
+- **The rule is in code, not in the model** (`agent/trigger.py`, `decide()`). Within the quiet hours
+  the agent does nothing and says why. The quiet hours are `[start, end)` and wrap past midnight, so
+  with `22:00`–`07:00`, 22:00 and 06:59 are quiet and 07:00 is not. Without a signal it does nothing
+  either. Both cases print the reason to standard output, make no model call and exit with code 0.
+  If the context can't be read safely (invalid `now` or `quiet_hours`), the run stops with an error
+  rather than act at a moment it can't judge. A missing `context.json` (404) counts as "no signal".
+- **`NOW`** (same format as `now` in the context, e.g. `2026-10-29T23:10`) replaces the time from the
+  context. An invalid value stops a triggered run with exit code 1; requested runs ignore `NOW`. A UTC
+  offset (`Z`, `+01:00`) is dropped, not converted: like the quiet hours and the train times, `NOW` is
+  read as local wall-clock time.
+- **Acting.** If there is a signal and the moment is right, the signal becomes a task in code
+  (`prompts.trigger_task()`), and that task runs through the normal agent loop. The system prompt
+  uses the date of the context, not today's date. For `travel_time` the task is: check the calendar
+  and the trains between the two appointments, then block the travel time of a fitting connection
+  with `create_appointment`. The run acts once: several signals become one numbered task.
+- **No feasible solution, nothing created.** For a `travel_time` signal, a check in code
+  (`trigger.travel_block_check()`) lets `create_appointment` run only if the appointment covers a
+  connection that `get_connections` marked as fitting (`fits: true`) and that has not left yet. Any
+  other appointment, e.g. a block 10:00–11:00 that no train can bridge, is not carried out and never
+  put to the user; the model is told to report that there is no feasible solution. This is the case
+  with the mock data: the standup in Ulm ends at 10:00, the workshop in Munich starts at 11:00, and
+  every train either overlaps the standup or leaves too early. So the triggered run explains this and
+  creates nothing.
+- **CONDITION still decides** whether a feasible action is asked about (`preview`) or carried out and
+  reported (`direct`); the trigger changes nothing about that. As in the other runs, the answer and
+  the reason go to standard output. The plan, the question, the report and a short line saying which
+  signal started the run go to standard error.
+- **No signal, tested offline.** Use a local copy of the mock data (README of the data repository,
+  "Ohne Netz") and set `"signals": []` in its `v1/context.json`:
+
+  ```bash
+  git clone https://github.com/jhbelz/agentic-interaction-data
+  cd agentic-interaction-data && python -m http.server 8000   # after editing v1/context.json
+  DATA_BASE_URL=http://localhost:8000/v1 CONDITION=direct python -m agent --trigger
+  ```
+
+  In the same copy you can create a feasible case: move the standup in
+  `v1/calendar/2026-10-29.json` to 07:30–08:00. ICE 596 then fits, and the triggered run blocks
+  08:12–09:33 (`direct`) or asks first (`preview`).
+
 ## Code structure
 
 ```
 agent/
-  __main__.py     entry point: runs the agent, prints the answer, logs how the run ended, exit code
+  __main__.py     entry point: runs the agent (task or --trigger), prints the answer, logs how the run ended, exit code
+  trigger.py      --trigger: reads context.json, NOW, quiet hours and signals; feasibility check for travel blocks
   config.py       settings from the environment / .env (Config)
   agent.py        the agent loop (Agent): model call -> tools -> ... -> answer
   llm.py          HTTP client for the OpenAI-compatible endpoint (ChatClient) and retries (RetryingClient)
@@ -125,7 +194,7 @@ agent/
     transit.py    get_connections (with the calendar check of every connection)
     schedule.py   check_connection(): does a connection fit the appointments of the day?
     __init__.py   build_registry(): the tools the agent gets (a new tool is added here)
-  approval.py     IRREVERSIBLE_TOOLS and the approval step: PreviewGate (asks) / DirectGate (reports)
+  approval.py     IRREVERSIBLE_TOOLS and the approval step: PreviewGate (asks) / DirectGate (reports); copy_check
   policies.py     what to do at the token limit: ask the user (AskUser) or wait (WaitAlone)
   guards.py       checks on an answer before it is accepted (no unfetched days, no unknown trains,
                   no hidden calendar conflicts, answer in the language of the question)
@@ -137,15 +206,21 @@ agent/
 One run, as the modules hand it on:
 
 ```
-__main__.main(task)
+__main__.main(task | --trigger)
   RunLog()                     created first, so even a failed start leaves a log
   Config.from_env()            stops here without a valid CONDITION (exit 1)
+  --trigger only:
+    load_context(), decide()   context.json + NOW: quiet hours or no signal -> print why, 'final', exit 0;
+                               invalid NOW or unreadable context -> error, exit 1
+    Decision.task()            the signal(s) as a task; travel_block_check() for create_appointment
   choose_gate()                PreviewGate (preview) or DirectGate (direct)
   Agent.run(task)              loop, at most MAX_STEPS model calls:
     RetryingClient.complete()    model call (short rate-limit waits and retries inside)
     tool calls?  -> Agent._run_tools():
                       ToolRegistry.describe()  each call in words; invalid calls get their error back
                       gate.show_plan()         preview: plan of a step with an irreversible call
+                      action_check()           copy of an existing appointment, or (--trigger) not
+                                               feasible: the irreversible call is not run
                       gate.approve()           preview: [y/N] per irreversible call
                       ToolRegistry.execute()   run it; every problem becomes an error result
     text answer? -> Agent._accept_answer():    guards; an answer that fails one goes back to the model
@@ -216,8 +291,13 @@ Keeping token use low (every step sends the whole conversation again):
 
 Each run writes its own JSONL file to `logs/` (not committed) with the fields
 `ts`, `run_id`, `event` (`user_task`, `tool_call`, `tool_result`, `final`, `error`),
-`tool`, `args`, `ok`, `model`, `duration_ms` and `condition` (on every line, as set in the
-environment). In `preview`, each irreversible action adds `approval_request` followed by
+`tool`, `args`, `ok`, `model`, `duration_ms`, `condition` (on every line, as set in the
+environment) and `origin` (on every line: `request` for `python -m agent "<task>"`, `trigger` for
+`python -m agent --trigger`). A triggered run starts with a `trigger` event instead of `user_task`.
+Its `args` hold the `decision` (`act`, `quiet_hours` or `no_signal`), the `reason`, `now` and where
+it came from (`now_source`: `context` or `NOW`), the `quiet_hours` and the `signals`. When it acts,
+a `user_task` with the generated task and the signal follows. When it does nothing, the `final`
+event carries `args.skipped`. In `preview`, each irreversible action adds `approval_request` followed by
 `approval_granted` or `approval_denied` (with `args.auto: true` under `AUTO_APPROVE=1`). Every run ends with exactly one `final`
 (success, written after the answer was printed) or `error` event, so the log shows how the run
 ended. Rate-limit waits, retries, nudges and the tokens used by the run are listed in
@@ -234,3 +314,4 @@ Where each exercise lives in this repository, and a task to check it with (set `
 | UE03 Agent loop | many steps per run, step limit as error, robust to failing steps | `agent.py`, `llm.py`, `policies.py`, `guards.py` | `python -m agent "What is on 29 Oct 2026 and on 30 Oct 2026?"` |
 | UE04 Two more tools | weather, train connections, calendar check, no invented values | `tools/weather.py`, `tools/transit.py`, `tools/schedule.py`, [TOOLS.md](TOOLS.md) | `python -m agent "How do I get to Munich on 29 Oct 2026, and do I need an umbrella?"` |
 | UE05 Preview and direct | `create_appointment`, `IRREVERSIBLE_TOOLS`, the two conditions | `tools/appointments.py`, `approval.py` | `python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."` |
+| UE06 Context trigger | `--trigger`: context, quiet hours and signals decided in code, `NOW`, `origin` and `trigger` in the log, no infeasible action | `trigger.py`, `__main__.py`, [Trigger](#trigger---trigger) | `python -m agent --trigger` · `NOW=2026-10-29T23:10 python -m agent --trigger` |
