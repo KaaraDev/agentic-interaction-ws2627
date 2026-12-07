@@ -91,6 +91,14 @@ def not_feasible() -> str:
             "tell the user that there is no feasible solution and why.")
 
 
+def copied_appointment(title: str) -> str:
+    """Tool result for an appointment that copies an existing one (approval.copy_check)."""
+    return (f"NOT carried out, nothing was created: this appointment copies the existing appointment "
+            f"\"{title}\". You cannot move, change, cancel or announce existing appointments, and a copy "
+            "would pretend you had. Tell the user what you cannot do. Only if the user explicitly asked for "
+            "an additional appointment, create it with its own title.")
+
+
 def language_reminder(question: str) -> str:
     """Sent as the last message of each request once tool results are in the conversation: after many
     German calendar entries the model tends to forget the language rule from the system prompt.

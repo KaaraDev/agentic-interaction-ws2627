@@ -10,7 +10,9 @@ model is never told which one it runs under. Plan, questions and report go to st
 import sys
 from dataclasses import dataclass
 
+from . import prompts
 from .config import Config
+from .guards import copied_appointment
 from .log import RunLog
 from .tools import ToolResult
 from .tools.data import to_json
@@ -122,6 +124,30 @@ def choose_gate(config: Config, log: RunLog) -> ApprovalGate:
     if config.condition == 'preview':
         return PreviewGate(log, config.auto_approve)
     return DirectGate()
+
+
+def copy_check(call: PlannedCall, results: list[ToolResult]) -> ToolResult | None:
+    """Action check for every run: create_appointment must not copy an existing appointment of
+    that day (guards.copied_appointment). Such a copy stands in for moving, changing or announcing
+    the existing appointment, which the agent cannot do. Returns the refusal, or None to go on."""
+    if call.tool != 'create_appointment' or not (copied := copied_appointment(call.args, results)):
+        return None
+    return ToolResult(call.tool, call.args, to_json({
+        "created": False, "reason": "copies an existing appointment", "note": prompts.copied_appointment(copied)}),
+        ok=False)
+
+
+def combine_checks(*checks):
+    """One action check from several: the first refusal wins. None entries are skipped."""
+    checks = [c for c in checks if c is not None]
+
+    def check(call: PlannedCall, results: list[ToolResult]) -> ToolResult | None:
+        for c in checks:
+            if (refused := c(call, results)) is not None:
+                return refused
+        return None
+
+    return check
 
 
 def not_approved_result(call: PlannedCall) -> ToolResult:

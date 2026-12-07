@@ -8,6 +8,7 @@ unreported_conflicts(): trains that get_connections marked as conflicting with t
                   that the answer mentions without saying so.
 fitting_connections(): the connections get_connections marked as fitting the calendar (used by
                   the feasibility check of a triggered run, agent/trigger.py).
+copied_appointment(): an existing appointment a new one would copy (used by approval.copy_check).
 language_of():    English or German, from common function words; used to name the answer language
                   in the reminder and to reject an answer in the wrong language.
 """
@@ -178,6 +179,46 @@ def fitting_connections(results) -> list[dict]:
     """The connections get_connections marked as fitting the calendar, each with its 'date'."""
     return [{**connection, 'date': day} for day, connection, check in _checked(results)
             if check.get('fits') is True]
+
+
+def _plain(text) -> str:
+    """Lower case, umlauts spelled out, only letters and digits: 'Standup Projektteam – online' and
+    'standup projektteam online' compare equal, 'Rückmeldung' and 'Rueckmeldung' too."""
+    text = str(text or '').lower()
+    for umlaut, spelled in (('ä', 'ae'), ('ö', 'oe'), ('ü', 'ue'), ('ß', 'ss')):
+        text = text.replace(umlaut, spelled)
+    return ' '.join(re.findall(r'[a-z0-9]+', text))
+
+
+def copied_appointment(args: dict, results) -> str | None:
+    """The title of an existing appointment that a new appointment would copy, else None.
+
+    A copy is a new appointment on the same day whose title contains an existing title, e.g.
+    "Standup Projektteam - online" or "Werkstattbesuch Prototyp" at a new time. The agent can't move,
+    change or announce existing appointments; a copy pretends that it did. Only appointments a
+    get_calendar_day call of this run returned are known.
+    """
+    title = _plain(args.get('title'))
+    try:
+        day = date.fromisoformat(str(args.get('day'))).isoformat()
+    except ValueError:
+        return None
+    if not title:
+        return None
+    for result in results:
+        if result.tool != 'get_calendar_day' or not result.ok:
+            continue
+        try:
+            data = json.loads(result.content)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(data, dict) or data.get('date') != day:
+            continue
+        for event in data.get('events') or []:
+            existing = _plain(event.get('title')) if isinstance(event, dict) else ''
+            if existing and f' {existing} ' in f' {title} ':
+                return event.get('title')
+    return None
 
 
 def _checked_connections(results) -> tuple[dict[str, str], bool]:

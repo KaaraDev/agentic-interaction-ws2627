@@ -46,8 +46,8 @@ class Agent:
 
     The agent loop decides nothing about the content: it executes what the model asks for, lets the
     approval gate stop irreversible calls, and checks the final answer with the guards.
-    `action_check` (trigger.travel_block_check in a triggered run) can refuse an irreversible call:
-    it is then not carried out and never put to the gate.
+    `action_check` (approval.copy_check in every run, plus trigger.travel_block_check in a
+    triggered one) can refuse an irreversible call: it is then not carried out and never put to the gate.
     """
 
     def __init__(self, config: Config, client, tools: ToolRegistry, pause_policy: PausePolicy, log: RunLog,
