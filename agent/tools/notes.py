@@ -39,8 +39,10 @@ def notes_tools(data_base_url: str) -> list[Tool]:
                 notes.append({key: str(entry[key]) for key in ('id', 'date', 'title') if entry.get(key)})
         return notes
 
-    def list_notes() -> str:
-        """id, date and title of every note; an explicit empty list if there are none."""
+    def list_notes(**_ignored) -> str:
+        """id, date and title of every note; an explicit empty list if there are none. Arguments are
+        ignored: for a tool without parameters gpt-oss sometimes sends a dummy one ({"": ""}), and an
+        error for it made the model repeat the same call until the step limit."""
         notes = load_index()
         if not notes:
             return to_json({"notes": [], "note": "There are no notes."})
