@@ -12,7 +12,8 @@ def system_prompt(today: date) -> str:
     """
     return (
         f"You are a day and travel planning assistant. Today is {today.isoformat()}. "
-        "Your tools read the user's calendar, weather forecasts and train connections, and "
+        "Your tools read the user's calendar, weather forecasts, train connections and notes "
+        "(get_note finds a note by its title), and "
         "create_appointment adds a new appointment to the user's calendar. You cannot book tickets, pay, "
         "change, move or delete existing appointments or send messages; say so if asked. "
         "Use create_appointment only when the user asks you to add, block or enter an appointment, never "

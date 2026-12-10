@@ -2,7 +2,8 @@
 
 iso_day()     validates a day argument (YYYY-MM-DD)
 city_slug()   maps a city argument to the slug the data uses (ulm, muenchen)
-fetch_json()  one GET request; HTTP 404 means "no data" and returns None
+fetch_text()  one GET request; HTTP 404 means "no data" and returns None
+fetch_json()  the same, parsed as JSON
 """
 import json
 import urllib.error
@@ -48,18 +49,26 @@ def unknown_city_result(city, day: str) -> str:
                     "note": f"No data for {city!r}: only {', '.join(CITIES)} are known. Do not guess."})
 
 
-def fetch_json(data_base_url: str, path: str):
-    """The parsed JSON at {data_base_url}/{path}; None if the endpoint has no data (HTTP 404)."""
+def fetch_text(data_base_url: str, path: str) -> str | None:
+    """The text at {data_base_url}/{path} (UTF-8); None if the endpoint has no data (HTTP 404)."""
     url = f"{data_base_url}/{path}"
     try:
         with urllib.request.urlopen(url, timeout=10) as response:
-            text = response.read().decode('utf-8')
+            return response.read().decode('utf-8')
     except urllib.error.HTTPError as e:
         if e.code == 404:  # no data: a valid result, not an error
             return None
         raise ToolError(f"HTTP {e.code} while reading {url}") from None
     except Exception as e:
         raise ToolError(f"{type(e).__name__} while reading {url}: {e}") from None
+
+
+def fetch_json(data_base_url: str, path: str):
+    """The parsed JSON at {data_base_url}/{path}; None if the endpoint has no data (HTTP 404)."""
+    url = f"{data_base_url}/{path}"
+    text = fetch_text(data_base_url, path)
+    if text is None:
+        return None
     try:
         return json.loads(text)
     except json.JSONDecodeError:

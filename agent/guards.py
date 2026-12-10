@@ -1,6 +1,7 @@
 """Checks on the model's answer before it is accepted.
 
-unfetched_days(): dates the answer talks about without any tool having fetched data for them.
+unfetched_days(): dates the answer talks about without any tool having fetched data for them
+                  (dates quoted from a note count as known).
                   Dates are recognised in ISO, German and English notation.
 unknown_trains(): train numbers (e.g. ICE 596) in the answer that neither a tool result nor the
                   question contains.
@@ -23,10 +24,14 @@ _GERMAN = frozenset('der die das den dem des und ist sind nicht mit für fuer au
                     'keine kein ich du wir sie ihr ihre ihnen es gibt wird werden hat haben habe bei nach '
                     'zum zur wie was wann wo welche welcher brauche muss kann heute morgen uhr oder aber '
                     'auch noch nur sehr bitte um vom zu im steht stehen bin mein meine meinen meinem '
-                    'komme fahre gehe dort hier'.split())
+                    'komme fahre gehe dort hier '
+                    # request words of short note questions ("Fasse meine Notiz ... zusammen")
+                    'fasse zusammen notiz notizen'.split())
 _ENGLISH = frozenset('the and is are not with for you your there will what which when where how do does '
                      'need take have has at from of to this that it on no there a i my me can should '
-                     'any be get'.split())
+                     'any be get '
+                     # request words of short note questions ("Summarise my note ...")
+                     'summarise summarize note notes please'.split())
 
 
 def language_of(text: str, min_hits: int = 2) -> str | None:
@@ -128,9 +133,24 @@ def fetched_days(results) -> set[str]:
     return days
 
 
+# Tools whose results are text the answer may quote: a date in it (the note's date, a deadline the
+# note names) is known from that result, even though no calendar or weather data exists for that day.
+QUOTING_TOOLS = frozenset({'list_notes', 'get_note'})
+
+
+def quoted_days(results) -> set[str]:
+    """ISO dates that occur in a successful result of one of the QUOTING_TOOLS."""
+    days = set()
+    for result in results:
+        if result.ok and result.tool in QUOTING_TOOLS:
+            days |= dates_in(result.content)
+    return days
+
+
 def unfetched_days(answer: str, results) -> list[str]:
-    """Dates the answer mentions for which no tool fetched data, sorted; empty if there are none."""
-    return sorted(dates_in(answer) - fetched_days(results))
+    """Dates the answer mentions for which no tool fetched data and no note named them, sorted;
+    empty if there are none."""
+    return sorted(dates_in(answer) - fetched_days(results) - quoted_days(results))
 
 
 # Train kind and number, with or without a space: "ICE 596", "RE57412".
