@@ -20,6 +20,7 @@ from agent.errors import EXIT_ERROR, EXIT_OK, RunAborted  # noqa: E402
 from agent.llm import ChatClient, RetryingClient  # noqa: E402
 from agent.log import RunLog  # noqa: E402
 from agent.policies import choose_policy  # noqa: E402
+from agent.safeguards import screen  # noqa: E402
 from agent.tools import build_registry  # noqa: E402
 from agent.trigger import decide, load_context  # noqa: E402
 
@@ -32,10 +33,11 @@ def build_agent(config: Config, log: RunLog, gate: ApprovalGate, action_check=No
 
     Same tools, model and system prompt in both conditions; only the approval gate differs.
     `action_check` refuses irreversible actions in code (approval.copy_check, trigger.travel_block_check).
+    Every tool result passes the safeguard filter (safeguards.screen) before the model sees it.
     """
     tools = build_registry(config)
     client = RetryingClient(ChatClient(config, tools.schemas()), log, config.max_auto_wait_s)
-    return Agent(config, client, tools, choose_policy(config), log, gate, action_check)
+    return Agent(config, client, tools, choose_policy(config), log, gate, action_check, result_filter=screen)
 
 
 def report_actions(gate: ApprovalGate | None) -> None:

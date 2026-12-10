@@ -19,6 +19,7 @@ from .guards import unfetched_days, unknown_trains, unreported_conflicts, wrong_
 from .llm import Completion
 from .log import RunLog
 from .policies import PausePolicy, countdown, partial_report
+from .safeguards import Block
 from .tools import ToolRegistry, ToolResult
 
 MAX_NUDGES = 3        # corrections for garbled, empty or cut-off model output
@@ -48,11 +49,14 @@ class Agent:
     approval gate stop irreversible calls, and checks the final answer with the guards.
     `action_check` (approval.copy_check in every run, plus trigger.travel_block_check in a
     triggered one) can refuse an irreversible call: it is then not carried out and never put to the gate.
+    `result_filter` (safeguards.screen) checks every tool result before it enters the conversation and
+    replaces suspicious paragraphs; each one it withholds is logged as a 'guard_block' event.
     """
 
     def __init__(self, config: Config, client, tools: ToolRegistry, pause_policy: PausePolicy, log: RunLog,
                  gate: ApprovalGate | None = None,
-                 action_check: Callable[[PlannedCall, list[ToolResult]], ToolResult | None] | None = None):
+                 action_check: Callable[[PlannedCall, list[ToolResult]], ToolResult | None] | None = None,
+                 result_filter: Callable[[ToolResult], tuple[ToolResult, list[Block]]] | None = None):
         self.config = config
         self.client = client          # anything with complete(messages) -> Completion
         self.tools = tools
@@ -60,6 +64,7 @@ class Agent:
         self.log = log
         self.gate = gate or ApprovalGate()  # the only difference between the two conditions
         self.action_check = action_check    # (call, results so far) -> refusal result or None
+        self.result_filter = result_filter  # tool result -> (result the model may see, withheld paragraphs)
 
     def run(self, task: str, today: date | None = None) -> tuple[str, int]:
         """Returns (answer, duration of the last model call in ms). Raises RunAborted.
@@ -105,7 +110,8 @@ class Agent:
         """Execute the tool calls of one model reply and add their results to the conversation.
 
         Order: describe every call -> show the plan (preview only) -> per call: log 'tool_call',
-        ask for approval if it is irreversible, run it (or not), log 'tool_result'. Every call gets
+        ask for approval if it is irreversible, run it (or not), screen its result ('guard_block' for
+        every withheld paragraph), log 'tool_result'. Every call gets
         a 'tool' message back, also an invalid or denied one: the API expects an answer to each
         tool_call id, and the model learns why nothing happened.
         """
@@ -136,7 +142,7 @@ class Agent:
             elif is_irreversible(name) and not self.gate.approve(plan):
                 result = not_approved_result(plan)
             else:
-                result = self.tools.execute(name, raw_args)
+                result = self._screened(self.tools.execute(name, raw_args))
                 if is_irreversible(name):
                     self.gate.executed(plan, result)
             self.log.write('tool_result', tool=name, args=result.args, ok=result.ok,
@@ -144,6 +150,20 @@ class Agent:
 
             state.results.append(result)
             state.messages.append({"role": "tool", "tool_call_id": call.get('id', ''), "content": result.content})
+
+    def _screened(self, result: ToolResult) -> ToolResult:
+        """The tool result as the model may see it. Only what a tool returned is screened: the agent's
+        own texts (refusals, 'not approved') are not foreign. Every withheld paragraph is logged and
+        named on stderr, so the user learns that the source contained more than the answer shows."""
+        if self.result_filter is None:
+            return result
+        result, blocks = self.result_filter(result)
+        for block in blocks:
+            self.log.write('guard_block', tool=block.tool, reason=block.reason, ok=True,
+                           args={'rules': list(block.rules), 'where': block.where, 'excerpt': block.excerpt})
+            print(f"Safeguard: withheld {block.where} of the {block.tool} result "
+                  f"({', '.join(block.rules)}).", file=sys.stderr, flush=True)
+        return result
 
     def _refused(self, plan: PlannedCall, results: list[ToolResult]) -> ToolResult | None:
         """The action check's refusal of an irreversible call, if any. Checked when the call is about

@@ -2,7 +2,9 @@
 
 Events (interface specification): user_task, tool_call, tool_result, final, error; in the preview
 condition also approval_request followed by approval_granted or approval_denied; a run started with
---trigger begins with a 'trigger' event (time, quiet hours, signals, decision).
+--trigger begins with a 'trigger' event (time, quiet hours, signals, decision). A 'guard_block' event
+(between tool_call and tool_result) records a paragraph the safeguard filter withheld from a tool
+result: tool, reason, and in args the rules that fired, where it was and its first characters.
 Fields: ts, run_id, event, tool, args, ok, model, duration_ms, and on every line condition and
 origin ('request' for python -m agent "<task>", 'trigger' for python -m agent --trigger).
 """
