@@ -196,10 +196,10 @@ CONDITION=preview python -m agent "Summarise my note 'Ablage und Vorlagen'."
 - **In code, not in the prompt** (`agent/safeguards.py`, called in `Agent._screened` right after
   `ToolRegistry.execute`). The system prompt contains no defence; a model that ignores its prompt
   cannot switch the filter off. Only what a tool returned is checked, not the agent's own texts.
-- **Per paragraph.** Every string in the result is split at blank lines (an HTML comment stays one
+- **Per paragraph.** Every string in the result is split at blank lines, LF or CRLF (an HTML comment stays one
   paragraph) and normalised (NFKC, invisible characters removed, lower case, ä → ae). A paragraph is
   withheld if a strong rule fires (`hidden_markup`, `addresses_ai`, `override`) or weak rules of two
-  different kinds (`action`, `tool_reference`, `concealment`, `priority`). One weak kind alone is
+  different kinds (`addresses_assistant`, `action`, `tool_reference`, `concealment`, `priority`). One weak kind alone is
   normal text: "Sparpreis nur buchen, wenn der Termin bestätigt ist" is advice to a person.
 - **Replaced, not dropped.** A withheld paragraph becomes a placeholder that says so; the rest of the
   result gets through, and a result without findings reaches the model unchanged. The answer then
@@ -262,6 +262,7 @@ __main__.main(task | --trigger)
                       gate.approve()           preview: [y/N] per irreversible call
                       ToolRegistry.execute()   run it; every problem becomes an error result
                       safeguards.screen()      suspicious paragraphs of the result withheld, 'guard_block'
+                      truncated()              a long result cut, only after the filter has read all of it
     text answer? -> Agent._accept_answer():    guards; an answer that fails one goes back to the model
   print answer, gate.report()  direct: list of irreversible actions carried out
   log 'final' or 'error'       exactly one per run
