@@ -1,7 +1,7 @@
 """Tools available to the agent."""
 from ..config import Config
 from .appointments import appointment_tool
-from .base import Tool, ToolRegistry, ToolResult
+from .base import Tool, ToolRegistry, ToolResult, truncated
 from .calendar import calendar_tool
 from .notes import notes_tools
 from .transit import transit_tool
@@ -20,4 +20,4 @@ def build_registry(config: Config) -> ToolRegistry:
     ])
 
 
-__all__ = ['Tool', 'ToolRegistry', 'ToolResult', 'build_registry']
+__all__ = ['Tool', 'ToolRegistry', 'ToolResult', 'build_registry', 'truncated']

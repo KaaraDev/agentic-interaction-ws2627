@@ -20,7 +20,7 @@ from .llm import Completion
 from .log import RunLog
 from .policies import PausePolicy, countdown, partial_report
 from .safeguards import Block
-from .tools import ToolRegistry, ToolResult
+from .tools import ToolRegistry, ToolResult, truncated
 
 MAX_NUDGES = 3        # corrections for garbled, empty or cut-off model output
 MAX_GUARD_ROUNDS = 2  # corrections for answers about days not fetched or trains not returned
@@ -142,7 +142,7 @@ class Agent:
             elif is_irreversible(name) and not self.gate.approve(plan):
                 result = not_approved_result(plan)
             else:
-                result = self._screened(self.tools.execute(name, raw_args))
+                result = truncated(self._screened(self.tools.execute(name, raw_args)))
                 if is_irreversible(name):
                     self.gate.executed(plan, result)
             self.log.write('tool_result', tool=name, args=result.args, ok=result.ok,

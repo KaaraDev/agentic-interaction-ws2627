@@ -3,7 +3,7 @@
 A new tool is one `Tool(...)` added in tools/__init__.py; the agent loop does not change.
 """
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from ..errors import ToolError
@@ -35,6 +35,14 @@ class ToolResult:
     args: dict
     content: str  # what the model gets to see
     ok: bool
+
+
+def truncated(result: ToolResult) -> ToolResult:
+    """The result cut to MAX_RESULT_CHARS. Applied after the safeguard filter: cut JSON no longer
+    parses, and the filter could not tell its paragraphs apart."""
+    if len(result.content) <= MAX_RESULT_CHARS:
+        return result
+    return replace(result, content=result.content[:MAX_RESULT_CHARS] + '... [truncated]')
 
 
 class ToolRegistry:
@@ -84,8 +92,6 @@ class ToolRegistry:
         except Exception as e:
             return self._error(name, args, f"{type(e).__name__}: {e}")
 
-        if len(content) > MAX_RESULT_CHARS:
-            content = content[:MAX_RESULT_CHARS] + '... [truncated]'
         return ToolResult(name, args, content, ok=True)
 
     def _parse(self, name: str, raw_args: str | None) -> tuple[dict, ToolResult | None]:
