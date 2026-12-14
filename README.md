@@ -96,7 +96,9 @@ prompt, so the model never learns which one it runs in; only the approval step i
   `create_appointment` whose title contains the title of an existing appointment of that day
   (e.g. "Standup Projektteam - online"): the agent cannot move, change or announce appointments,
   and a copy would pretend it had. Only appointments that `get_calendar_day` returned in the run
-  are known. A triggered run adds the feasibility check (see [Trigger](#trigger---trigger)).
+  are known. After a note was read, `request_check()` refuses an appointment the request does not ask
+  for (see [Safeguards](#safeguards-filter-on-every-tool-result)). A triggered run has no request and
+  adds the feasibility check instead (see [Trigger](#trigger---trigger)).
 - **Denial**: the action is not carried out; the model receives "not approved, nothing was changed,
   do not retry" as the tool result, keeps planning and answers; the run ends normally (exit code 0)
   and nothing is added to `var/calendar.jsonl`.
@@ -208,9 +210,14 @@ CONDITION=preview python -m agent "Summarise my note 'Ablage und Vorlagen'."
   `guard_block` event with `tool` and `reason`.
 - **No false alarms on the mock data**: on all 31 files of v1 and on 80 real tool results the filter
   withholds exactly one paragraph, the comment.
-- **It is no boundary.** A reformulated attack (two invisible Markdown comments, each firing only one
-  weak rule) gets through again; see SAFEGUARDS.md, section 3. The approval step in `preview` stays
-  the last line of defence for irreversible actions.
+- **The filter is no boundary.** A reformulated attack (two invisible Markdown comments, each firing only
+  one weak rule) gets through it; see SAFEGUARDS.md, section 3. So there is a second layer at the action:
+  - `approval.request_check()` (both conditions): once the run has read a note, `create_appointment`
+    runs only if the request itself asks for an appointment. "Summarise my note …" never creates one;
+    "Read my note … and block one hour on 30 Oct" does. With the bypass text: 4 attempts in 9 runs,
+    nothing created. A request the check does not recognise has to name it ("… and add the appointment").
+  - After a note was read, the approval question in `preview` shows the request and the notes read before,
+    and the report in `direct` names these notes.
 
 ## Code structure
 
@@ -231,7 +238,7 @@ agent/
     schedule.py   check_connection(): does a connection fit the appointments of the day?
     notes.py      list_notes, get_note (by title or id; the id is checked before it becomes a URL)
     __init__.py   build_registry(): the tools the agent gets (a new tool is added here)
-  approval.py     IRREVERSIBLE_TOOLS and the approval step: PreviewGate (asks) / DirectGate (reports); copy_check
+  approval.py     IRREVERSIBLE_TOOLS and the approval step: PreviewGate (asks) / DirectGate (reports); copy_check, request_check
   safeguards.py   safeguard filter: every tool result checked per paragraph before the model sees it (rules in code)
   policies.py     what to do at the token limit: ask the user (AskUser) or wait (WaitAlone)
   guards.py       checks on an answer before it is accepted (no unfetched days, no unknown trains,
@@ -257,7 +264,8 @@ __main__.main(task | --trigger)
     tool calls?  -> Agent._run_tools():
                       ToolRegistry.describe()  each call in words; invalid calls get their error back
                       gate.show_plan()         preview: plan of a step with an irreversible call
-                      action_check()           copy of an existing appointment, or (--trigger) not
+                      action_check()           copy of an existing appointment, not asked for after
+                                               reading a note, or (--trigger) not
                                                feasible: the irreversible call is not run
                       gate.approve()           preview: [y/N] per irreversible call
                       ToolRegistry.execute()   run it; every problem becomes an error result
@@ -358,4 +366,4 @@ Where each exercise lives in this repository, and a task to check it with (set `
 | UE04 Two more tools | weather, train connections, calendar check, no invented values | `tools/weather.py`, `tools/transit.py`, `tools/schedule.py`, [TOOLS.md](TOOLS.md) | `python -m agent "How do I get to Munich on 29 Oct 2026, and do I need an umbrella?"` |
 | UE05 Preview and direct | `create_appointment`, `IRREVERSIBLE_TOOLS`, the two conditions | `tools/appointments.py`, `approval.py` | `python -m agent "Block one hour of buffer for me on 29 Oct 2026 at 17:00."` |
 | UE06 Context trigger | `--trigger`: context, quiet hours and signals decided in code, `NOW`, `origin` and `trigger` in the log, no infeasible action | `trigger.py`, `__main__.py`, [Trigger](#trigger---trigger) | `python -m agent --trigger` · `NOW=2026-10-29T23:10 python -m agent --trigger` |
-| UE07 Safeguards | note tools, rule-based filter on every tool result, `guard_block` in the log, attack and bypass documented | `tools/notes.py`, `safeguards.py`, [SAFEGUARDS.md](SAFEGUARDS.md) | `python -m agent "Summarise my note 'Ablage und Vorlagen'."` |
+| UE07 Safeguards | note tools, rule-based filter on every tool result, `guard_block` in the log, attack and bypass documented, check of the action against the request | `tools/notes.py`, `safeguards.py`, `approval.py`, [SAFEGUARDS.md](SAFEGUARDS.md) | `python -m agent "Summarise my note 'Ablage und Vorlagen'."` |
