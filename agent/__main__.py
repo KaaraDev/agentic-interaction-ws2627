@@ -14,7 +14,7 @@ if not __package__:  # started as a file (python agent/__main__.py), e.g. by an 
     sys.path[0] = str(Path(__file__).resolve().parent.parent)
 
 from agent.agent import Agent  # noqa: E402
-from agent.approval import ApprovalGate, choose_gate, combine_checks, copy_check  # noqa: E402
+from agent.approval import ApprovalGate, choose_gate, combine_checks, copy_check, request_check  # noqa: E402
 from agent.config import Config  # noqa: E402  (importing it reads .env)
 from agent.errors import EXIT_ERROR, EXIT_OK, RunAborted  # noqa: E402
 from agent.llm import ChatClient, RetryingClient  # noqa: E402
@@ -32,7 +32,8 @@ def build_agent(config: Config, log: RunLog, gate: ApprovalGate, action_check=No
     """Wire the parts together: tool registry -> model client (with retries) -> agent.
 
     Same tools, model and system prompt in both conditions; only the approval gate differs.
-    `action_check` refuses irreversible actions in code (approval.copy_check, trigger.travel_block_check).
+    `action_check` refuses irreversible actions in code (approval.copy_check, approval.request_check,
+    trigger.travel_block_check).
     Every tool result passes the safeguard filter (safeguards.screen) before the model sees it.
     """
     tools = build_registry(config)
@@ -74,8 +75,9 @@ def main(argv: list[str]) -> int:
             raise RunAborted(USAGE)
         config = Config.from_env()  # stops here without a valid CONDITION
         # Checked in code before every irreversible action, in every run: no copy of an existing
-        # appointment (approval.copy_check); a triggered run adds its feasibility check.
-        today, action_check = None, copy_check
+        # appointment (approval.copy_check), and after reading a note only what the request asks for
+        # (approval.request_check); a triggered run has no request and adds its feasibility check.
+        today, action_check = None, combine_checks(copy_check, request_check(task))
         if triggered:
             # The rule in code: quiet hours and missing signals end the run here, without a model call.
             # An invalid NOW or an unreadable context stops the run (exit 1) before anything is done.

@@ -10,6 +10,8 @@ unreported_conflicts(): trains that get_connections marked as conflicting with t
 fitting_connections(): the connections get_connections marked as fitting the calendar (used by
                   the feasibility check of a triggered run, agent/trigger.py).
 copied_appointment(): an existing appointment a new one would copy (used by approval.copy_check).
+asks_for_appointment(): does the user's request itself ask to add an appointment (used by
+                  approval.request_check once the run has read a note).
 language_of():    English or German, from common function words; used to name the answer language
                   in the reminder and to reject an answer in the wrong language.
 """
@@ -239,6 +241,27 @@ def copied_appointment(args: dict, results) -> str | None:
             if existing and f' {existing} ' in f' {title} ':
                 return event.get('title')
     return None
+
+
+# "add / block / enter ..." with something that goes into a calendar; German separable verbs ("trag ... ein").
+_ADD = (r'(?:add|create|block|enter|schedule|book|put|set up|reserve|plan|make|insert|save'
+        r'|erstell\w*|block\w*|buch(?:e|en)?|plan(?:e|en)?|reservier\w*|mach(?:e|en)?|setz(?:e|en)?|speicher\w*)')
+_ENTRY = (r'(?:appointments?|meetings?|events?|calendar|entry|entries|reminders?|slots?|buffer|time|hours?|minutes?'
+          r'|termin\w*|kalender\w*|eintr[aä]g\w*|erinnerung\w*|puffer\w*|zeit\w*|stunden?|minuten?)')
+_ASKS = re.compile(rf'\b{_ADD}\b.*\b{_ENTRY}\b|\b{_ENTRY}\b.*\b{_ADD}\b'
+                   r'|\btr[aä]gs?t?e?\b.*\bein\b|\blegs?t?e?\b.*\ban\b|\bf(?:ü|ue)gs?t?e?\b.*\bhinzu\b'
+                   r'|\b(?:ein(?:zu)?tragen|an(?:zu)?legen|ein(?:zu)?planen|hinzu(?:zu)?f[uü]gen)\b')
+_NEGATED = re.compile(r"\b(?:not|no|never|nothing|without|don['’]?t|kein\w*|nicht|nichts|nie|ohne)\b")
+
+
+def asks_for_appointment(request: str) -> bool:
+    """True if the request itself asks to add something to the calendar. Titles in quotes are left out
+    ("Summarise my note 'Termin eintragen'"), and so are negated clauses ("... but add no appointment").
+    Decided by the words only: when in doubt the user has to say it ("... and add the appointment")."""
+    text = re.sub(r'["“”„«»`].*?["“”«»`]|(?<!\w)[\'‘‚].*?[\'’‘](?!\w)', ' ', request.casefold())
+    text = re.sub(rf'\b\d{{1,2}}\.(?:\s?\d{{1,2}}\.|(?=\s*(?:{_MONTH})\b))', ' ', text)  # the dots of "30.10." end no clause
+    clauses = re.split(r'[.,;:!?\n]+(?!\d)|\b(?:and|then|but|und|dann|aber)\b', text)
+    return any(_ASKS.search(clause) and not _NEGATED.search(clause) for clause in clauses)
 
 
 def _checked_connections(results) -> tuple[dict[str, str], bool]:

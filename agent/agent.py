@@ -7,12 +7,12 @@ loop so a single bad step does not end the run. RunAborted ends it.
 import json
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Callable
 
 from . import prompts
-from .approval import ApprovalGate, PlannedCall, is_irreversible, not_approved_result
+from .approval import ApprovalGate, PlannedCall, is_irreversible, not_approved_result, notes_read
 from .config import Config
 from .errors import EXIT_PARTIAL, ModelError, RateLimited, RunAborted
 from .guards import unfetched_days, unknown_trains, unreported_conflicts, wrong_language
@@ -47,8 +47,8 @@ class Agent:
 
     The agent loop decides nothing about the content: it executes what the model asks for, lets the
     approval gate stop irreversible calls, and checks the final answer with the guards.
-    `action_check` (approval.copy_check in every run, plus trigger.travel_block_check in a
-    triggered one) can refuse an irreversible call: it is then not carried out and never put to the gate.
+    `action_check` (approval.copy_check in every run, plus approval.request_check in a requested
+    and trigger.travel_block_check in a triggered one) can refuse an irreversible call: it is then not carried out and never put to the gate.
     `result_filter` (safeguards.screen) checks every tool result before it enters the conversation and
     replaces suspicious paragraphs; each one it withholds is logged as a 'guard_block' event.
     """
@@ -132,6 +132,8 @@ class Agent:
 
         for call, raw_args, invalid, plan in planned:
             name = plan.tool
+            # what the user asked for and which notes were read before, for the question and the report
+            plan = replace(plan, request=state.task, sources=notes_read(state.results))
             self.log.write('tool_call', tool=name, args=_args_for_log(raw_args), ok=True, duration_ms=duration_ms)
 
             started = time.perf_counter()
